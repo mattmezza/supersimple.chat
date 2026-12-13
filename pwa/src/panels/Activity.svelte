@@ -90,14 +90,15 @@
       <button type="button" class="secondary" aria-pressed={!unread} data-activity-filter="0" onclick={() => toggle(false)}>All activity</button>
       <button type="button" class="secondary" aria-pressed={unread} data-activity-filter="1" onclick={() => toggle(true)}>Unread</button>
       {#if workspaces.length > 1}
-        <label class="workspace-filter">Workspace
-          <select value={scope} onchange={(event) => toggle(unread, +event.currentTarget.value)}>
+        <div class="workspace-filter">
+          <label for="activity-workspace">Workspace</label>
+          <select id="activity-workspace" value={scope} onchange={(event) => toggle(unread, +event.currentTarget.value)}>
             <option value={0}>All workspaces</option>
             {#each workspaces as workspace (workspace.id)}
               <option value={workspace.id}>{workspace.name}</option>
             {/each}
           </select>
-        </label>
+        </div>
       {/if}
     </div>
     <div class="feature-list" data-activity-feed={data.latest + ':' + data.unread_count} data-unread-only={+unread} bind:this={feed}>
