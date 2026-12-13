@@ -3,6 +3,23 @@
     "kind": "input",
     "fields": {}
   },
+  "official_app_action_input": {
+    "kind": "input",
+    "fields": {
+      "action": {"type":"text","max":17,"choices":["policy","install","request","approve","deny","uninstall","workspace-enable","workspace-disable","enable","disable","webhook-create","webhook-delete"]},
+      "app": {"type":"text","max":9,"choices":["rss","reminders","polls","gifs","webhooks"],"required":false},
+      "policy": {"type":"text","max":8,"choices":["approval","members"],"required":false},
+      "id": {"type":"i64","min":1,"required":false},
+      "name": {"type":"text","max":80,"nonblank":true,"required":false}
+    }
+  },
+  "official_apps_output": {
+    "kind": "output",
+    "fields": {
+      "ok": {"type":"bool"},
+      "token": {"type":"text","min":64,"max":64,"required":false}
+    }
+  },
   "health_output": {
     "kind": "output",
     "fields": {

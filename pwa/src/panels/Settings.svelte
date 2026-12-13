@@ -1,4 +1,5 @@
 <script>
+  import AppCatalog from "./AppCatalog.svelte";
   import EmptyState from "./EmptyState.svelte";
   import { onMount } from "svelte";
   import Icon from "./Icon.svelte";
@@ -8,7 +9,7 @@
   import { date } from "./presentation.js";
   import { palettes } from "./palettes.js";
 
-  let { tab, data, read, base, key, show, action, memberAction, toast, filters, setUrl } = $props();
+  let { tab, data, read, base, key, show, action, memberAction, toast, filters, setUrl, catalog } = $props();
   let config = $derived(data.workspace[0] || {});
   let initials = $derived(config.name?.trim().split(/\s+/).slice(0,2).map(word => Array.from(word)[0]?.toUpperCase()).join("") || "·");
   let memberList = $state(), importInput = $state();
@@ -118,6 +119,7 @@
     {/if}
   </DataBox>
 {:else if tab === "apps"}
+  <AppCatalog {...catalog} data={data.catalog} embedded />
   <DataBox title="Connected apps and automations">
     {#snippet actions()}<div class="box-actions">
       <button type="button" class="primary" data-setting="integration" onclick={() => action("integration")}><Icon name="plus"/> Add integration</button>

@@ -88,7 +88,8 @@ static bool framed_file(bare_request *r)
 }
 
 #define CSP_HEAD "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " \
-    "img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; frame-ancestors "
+    "img-src 'self' data: blob: https://static.klipy.com https://static1.klipy.com https://static2.klipy.com; " \
+    "media-src 'self' blob:; object-src 'none'; frame-ancestors "
 #define CSP_TAIL "; base-uri 'none'; form-action 'self'; worker-src 'self'"
 
 static bool content_policy(bare_request *r, char *buffer, size_t capacity, void *unused)
@@ -195,6 +196,8 @@ static const bare_route routes[] = {
     ROUTE(BARE_GET, "/w/{workspace}/avatars/{user}", BARE_SESSION, avatar_read),
     ROUTE(BARE_GET, "/w/{workspace}/bots", BARE_SESSION, bot_manage),
     SESSION_API("/w/{workspace}/bots", bot_action_input, bot_action_output, bot_manage),
+    ROUTE(BARE_GET, "/w/{workspace}/apps", BARE_SESSION, official_apps),
+    SESSION_API("/w/{workspace}/apps", official_app_action_input, official_apps_output, official_apps),
     ROUTE(BARE_GET, "/api/{method}", BARE_PUBLIC, slack_api),
     MACHINE(BARE_POST, "/api/{method}", slack_api),
     MACHINE(BARE_POST, "/hooks/slack/{token}", slack_hook),
@@ -226,6 +229,12 @@ static const bare_route routes[] = {
     ROUTE(BARE_GET, "/w/{workspace}/c/{channel}/timeline", BARE_SESSION, timeline),
     SESSION_API("/w/{workspace}/c/{channel}/thread-read", thread_read_input, ok_output, thread_read),
     ROUTE(BARE_GET, "/w/{workspace}/c/{channel}/reactions", BARE_SESSION, reaction_people),
+    ROUTE(BARE_GET, "/w/{workspace}/c/{channel}/apps", BARE_SESSION, official_apps),
+    SESSION_API("/w/{workspace}/c/{channel}/apps", official_app_action_input, official_apps_output, official_apps),
+    ROUTE(BARE_GET, "/w/{workspace}/c/{channel}/apps/{app}/configuration", BARE_SESSION, official_automation_config),
+    ROUTE(BARE_POST, "/w/{workspace}/c/{channel}/apps/{app}/configuration", BARE_SESSION, official_automation_config),
+    ROUTE(BARE_GET, "/w/{workspace}/c/{channel}/gifs", BARE_SESSION, klipy_gifs),
+    ROUTE(BARE_POST, "/w/{workspace}/c/{channel}/gifs", BARE_SESSION, klipy_send),
     SESSION_API("/w/{workspace}/c/{channel}/command", command_input, command_output, slash_command),
     ROUTE(BARE_GET, "/w/{workspace}/c/{channel}/commands", BARE_SESSION, slash_commands),
     ROUTE(BARE_GET, "/w/{workspace}/c/{channel}/command-replies/{receipt}", BARE_SESSION, slash_command_replies),

@@ -83,3 +83,6 @@
 .i-logs::before{content:"\e5f4"}
 .i-circle-dot::before{content:"\e345"}
 .i-pin::before{content:"\e259"}
+.i-rss::before{content:"\e14a"}
+.i-image::before{content:"\e0f6"}
+.i-webhook::before{content:"\e374"}

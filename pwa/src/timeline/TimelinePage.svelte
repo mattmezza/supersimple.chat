@@ -7,7 +7,7 @@
 
 <div class="message-page" data-latest={page.latest} data-revision={page.revision}
     data-focus-message={page.focus} data-first-unread={page.unread}
-    data-can-post={page.can_post} data-thread-locked={page.thread_locked}>
+    data-can-post={page.can_post} data-thread-locked={page.thread_locked} data-gifs={page.gifs}>
   {#if !preview && page.before}
     <button class="older timeline-edge" type="button" data-before={page.before.id}
       data-before-time={page.before.created}>Load earlier messages</button>

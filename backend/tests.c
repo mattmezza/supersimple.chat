@@ -11,6 +11,7 @@
 #include "links.c"
 #include "live.c"
 #include "push.c"
+#include "app_automations.c"
 
 static double cpu_ms(void)
 {
@@ -216,6 +217,86 @@ static void inactive_members(const app_state *state)
     chat_close(db);
 }
 
+static void channel_automation_feeds(const app_state *state)
+{
+    Feed *feed=calloc(1,sizeof(*feed));
+    assert(feed);
+    assert(!parse_feed(feed,BARE_STR("<!DOCTYPE rss [<!ENTITY x 'external'>]>"
+        "<rss><channel><title>&x;</title></channel></rss>")));
+    memset(feed,0,sizeof(*feed));
+    assert(parse_feed(feed,BARE_STR("<rss version='2.0'><channel><title>Build &amp; test</title>"
+        "<item><guid>item-1</guid><title>First item</title><link>https://example.com/1</link></item>"
+        "</channel></rss>")));
+    assert(feed->count==1 && !strcmp(feed->title,"Build & test"));
+
+    bare_tx *tx;
+    sqlite3 *db=db_begin(state,true,&tx);
+    assert(db && run_sql(db,"INSERT INTO channel_feeds(channel_id,created_by,url,job_id) "
+        "VALUES(1,1,'https://example.com/feed',123)",""));
+    Id feed_id=sqlite3_last_insert_rowid(db), now=time(NULL);
+    Json *list=feed_job_rows(db,feed_id,123);
+    assert(list && feed_job_finish(db,json_object_array_get_idx(list,0),feed,"https://example.com/feed",now));
+    json_object_put(list);
+    assert(number(db,"SELECT count(*) FROM messages WHERE original_author='RSS Feeds'","")==0);
+    assert(number(db,"SELECT count(*) FROM channel_feed_entries WHERE feed_id=?","i",feed_id)==1);
+
+    memset(feed,0,sizeof(*feed));
+    assert(parse_feed(feed,BARE_STR("<feed xmlns='http://www.w3.org/2005/Atom'><title>Releases</title>"
+        "<entry><id>item-2</id><title>Second item</title><link rel='self' href='/skip'/>"
+        "<link href='/2?x=1&amp;y=2'/></entry><entry><id>item-1</id><title>First item</title>"
+        "<link href='/1'/></entry><entry><id>invalid</id><link href='javascript:invalid'/></entry></feed>")));
+    assert(feed->count==3 && !strcmp(feed->entries[0].link,"/2?x=1&y=2"));
+    assert(run_sql(db,"UPDATE channel_feeds SET job_id=124 WHERE id=?","i",feed_id));
+    list=feed_job_rows(db,feed_id,124);
+    Json *row=list ? json_object_array_get_idx(list,0) : NULL;
+    assert(row && feed_job_finish(db,row,feed,"https://example.com/feed",now));
+    assert(feed_job_finish(db,row,feed,"https://example.com/feed",now));
+    json_object_put(list);
+    assert(number(db,"SELECT count(*) FROM messages WHERE original_author='RSS Feeds' "
+        "AND body LIKE '%https://example.com/2?x=1&y=2'","")==1);
+    assert(number(db,"SELECT count(*) FROM channel_feed_entries WHERE feed_id=?","i",feed_id)==2);
+    assert(run_sql(db,"DELETE FROM channel_feeds WHERE id=?","i",feed_id));
+    assert(number(db,"SELECT count(*) FROM channel_feed_entries WHERE feed_id=?","i",feed_id)==0);
+    assert(db_end(tx,true));
+    free(feed);
+}
+
+static void channel_automation_reminders(const app_state *state)
+{
+    const char *repeat="", *zone="Europe/Zurich";
+    char text[]="Keep the wall time every day at 02:30";
+    Id wall=-1, spring=timegm(&(struct tm){.tm_year=126,.tm_mon=2,.tm_mday=28,.tm_hour=18});
+    Id first=reminder_due(text,spring,zone,&repeat,&wall);
+    assert(first==spring+7*3600+1800 && wall==9000 && !strcmp(repeat,"daily"));
+    assert(recurring_due(repeat,zone,first,wall,first)==first+23*3600);
+    char tomorrow[]="Check the queue tomorrow at 9am";
+    repeat="";
+    wall=-1;
+    assert(reminder_due(tomorrow,spring,zone,&repeat,&wall)==spring+13*3600);
+    assert(!strcmp(tomorrow,"Check the queue"));
+
+    Id now=time(NULL);
+    sqlite3 *db=chat_db(state);
+    assert(db && run_sql(db,"INSERT INTO official_app_installations(workspace_id,app_key) VALUES(1,'reminders')",""));
+    assert(run_sql(db,"INSERT INTO official_app_channels(workspace_id,app_key,channel_id) VALUES(1,'reminders',1)",""));
+    assert(run_sql(db,"INSERT INTO channel_reminders(channel_id,created_by,body,due,repeat,timezone,wall_seconds) "
+        "VALUES(1,1,'Durable reminder',?, 'daily','UTC',?)","ii",now-1,(now-1)%86400));
+    Id id=sqlite3_last_insert_rowid(db);
+    official_automation_schedule(state,now);
+    official_automation_schedule(state,now);
+    Id job_id=number(db,"SELECT job_id FROM channel_reminders WHERE id=?","i",id);
+    bare_job job={.id=job_id};
+    snprintf(job.payload,sizeof(job.payload),"reminder:%lld",id);
+    assert(job_id>0 && number(db,"SELECT count(*) FROM bare_jobs WHERE kind='channel_automation' AND payload=?", "s",job.payload)==1);
+    assert(official_automation_job((void *)state,&job,NULL)==BARE_OK);
+    assert(official_automation_job((void *)state,&job,NULL)==BARE_OK);
+    assert(number(db,"SELECT count(*) FROM messages WHERE original_author='Channel Reminders' AND body='Durable reminder'","")==1);
+    assert(number(db,"SELECT due FROM channel_reminders WHERE id=? AND job_id IS NULL","i",id)==now-1+86400);
+    assert(run_sql(db,"DELETE FROM official_app_channels WHERE workspace_id=1 AND app_key='reminders' AND channel_id=1",""));
+    assert(number(db,"SELECT count(*) FROM channel_reminders WHERE id=?","i",id)==0);
+    chat_close(db);
+}
+
 int main(void)
 {
     alarm(60); /* A parser that stops advancing fails the run instead of hanging it. */
@@ -315,6 +396,8 @@ int main(void)
 #endif
     live_scope(&state);
     inactive_members(&state);
+    channel_automation_feeds(&state);
+    channel_automation_reminders(&state);
     assert(bare_db_close(state.db) == BARE_OK);
     unlink(path);
     return 0;

@@ -14,7 +14,7 @@ IMAGES ?= 1
 CFLAGS ?= -O2 -g
 include starter.mk
 
-override CPPFLAGS += -D_GNU_SOURCE -I$(BARE_HOME)/include $(shell $(PKG_CONFIG) --cflags json-c libarchive libcurl sqlite3) -I$(BUILD) -I.
+override CPPFLAGS += -D_GNU_SOURCE -I$(BARE_HOME)/include $(shell $(PKG_CONFIG) --cflags json-c libarchive libcurl sqlite3 expat) -I$(BUILD) -I.
 override CFLAGS += -std=c17 -Wall -Wextra -Wpedantic -Werror -pthread
 CRYPTO_LIBS ?= $(shell $(PKG_CONFIG) --libs libcrypto)
 ifneq ($(filter 1,$(TLS) $(NETWORK)),)
@@ -24,13 +24,14 @@ ifeq ($(IMAGES),1)
 override CPPFLAGS += -DAPP_IMAGES $(shell $(PKG_CONFIG) --cflags libpng)
 IMAGE_LIBS ?= $(shell $(PKG_CONFIG) --libs $(if $(filter -static,$(LDFLAGS)),--static) libpng libjpeg)
 endif
-override LDLIBS += $(shell $(PKG_CONFIG) $(if $(filter -static,$(LDFLAGS)),--static) --libs json-c libarchive) $(IMAGE_LIBS) $(TLS_LIBS) $(CRYPTO_LIBS) -pthread -lm
+override LDLIBS += $(shell $(PKG_CONFIG) $(if $(filter -static,$(LDFLAGS)),--static) --libs json-c libarchive expat) $(IMAGE_LIBS) $(TLS_LIBS) $(CRYPTO_LIBS) -pthread -lm
 
 BARE_LIB_DIR ?= $(BUILD)/libbare
 BARE_LIB = $(BARE_LIB_DIR)/libbare.a
 # Message formatting uses Bare’s HTML builder even in a build without the PWA.
 LIB_PROFILE = native
 OBJECTS = $(BUILD)/routes.o $(BUILD)/support.o $(BUILD)/contracts.gen.o $(addprefix $(BUILD)/,db.o auth.o onboarding.o seed.o chat.o workspace.o workspace_db.o members.o storage.o image_preview.o conference.o integrations.o archive.o jobs.o profile.o timezone.o search.o threads.o activity.o bots.o push.o delivery.o links.o resources.o slack.o slash_commands.o live.o)
+OBJECTS += $(addprefix $(BUILD)/,official_apps.o app_automations.o polls.o klipy.o)
 override CPPFLAGS += -DCHAT_VERSION='"$(VERSION)"' -DAPP_STARTER='"$(STARTER)"'
 ifeq ($(DATABASE),1)
 override CPPFLAGS += -DAPP_DATABASE
@@ -110,7 +111,7 @@ $(BUILD)/supersimplechat: $(BUILD)/main.o $(OBJECTS) $(BARE_LIB)
 $(BUILD)/app: $(BUILD)/supersimplechat
 	ln -sfn supersimplechat $@
 
-$(BUILD)/app-test: $(BUILD)/tests.o $(filter-out $(BUILD)/chat.o $(BUILD)/links.o $(BUILD)/live.o $(BUILD)/push.o,$(OBJECTS)) $(BARE_LIB)
+$(BUILD)/app-test: $(BUILD)/tests.o $(filter-out $(BUILD)/chat.o $(BUILD)/links.o $(BUILD)/live.o $(BUILD)/push.o $(BUILD)/app_automations.o,$(OBJECTS)) $(BARE_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 check: $(BUILD)/app

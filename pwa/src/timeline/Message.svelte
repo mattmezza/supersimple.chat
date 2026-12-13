@@ -67,7 +67,16 @@
       </div>{/if}
     {:else}
       {#if m.quote_name}<blockquote><b>{m.quote_name}</b><span>{m.quote_body}</span></blockquote>{/if}
-      <div class="message-body" data-source={m.body}>{#if recording}Saved by {m.name}{:else if conversion}New members can see the conversation’s history.{:else if channelNotice || membershipNotice}{m.body}{:else}{@html m.body_html}{/if}</div>
+      <div class="message-body" data-source={m.body}>
+        {#if m.gif}
+          <figure class="klipy-message">
+            <a href={m.gif.url} target="_blank" rel="noopener noreferrer" aria-label="Open GIF">
+              <img src={m.gif.url} width={m.gif.width} height={m.gif.height} alt={m.gif.title || "GIF from KLIPY"} loading="lazy" referrerpolicy="no-referrer">
+            </a>
+            <figcaption>{#if m.gif.credit}{m.gif.credit} · {/if}Powered by KLIPY</figcaption>
+          </figure>
+        {:else if recording}Saved by {m.name}{:else if conversion}New members can see the conversation’s history.{:else if channelNotice || membershipNotice}{m.body}{:else}{@html m.body_html}{/if}
+      </div>
       <Attachments message={m} {page} />
     {/if}
     {#if m.reactions?.length}
@@ -77,7 +86,8 @@
             <span class="reaction" class:mine={reaction.mine}><span>{reaction.emoji}</span><span class="reaction-count">{reaction.total}</span></span>
           {:else}
             <button type="button" class="reaction" class:mine={reaction.mine} data-action="reaction" aria-pressed={Boolean(reaction.mine)}
-              data-emoji={reaction.emoji} aria-disabled={page.joined ? undefined : true}><span>{reaction.emoji}</span><span class="reaction-count">{reaction.total}</span></button>
+              data-emoji={reaction.emoji} data-poll-option={reaction.poll_option ? 'true' : undefined}
+              aria-disabled={page.joined ? undefined : true}><span>{reaction.emoji}</span><span class="reaction-count">{reaction.total}</span></button>
           {/if}
         {/each}
       </div>

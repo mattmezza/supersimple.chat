@@ -198,6 +198,7 @@
                 <button data-do="people" aria-current={$ui.view === "people" ? "page" : undefined}><i class="icon i-users" aria-hidden="true"></i> People</button>
                 <button data-do="channels" aria-current={$ui.view === "channels" ? "page" : undefined}><i class="icon i-hash" aria-hidden="true"></i> Channels</button>
                 <button data-do="files" aria-current={$ui.view === "files" ? "page" : undefined}><i class="icon i-files" aria-hidden="true"></i> Files</button>
+                {#if work}<button type="button" data-do="apps" aria-current={$ui.view === "apps" ? "page" : undefined}><i class="icon i-layout-grid" aria-hidden="true"></i> Apps</button>{/if}
             </div>
             <SidebarGroups data={$ui.data} workspace={work} active={!$ui.panel ? channel?.id : undefined} now={$ui.now} collapsed={$ui.collapsed} />
         </div>

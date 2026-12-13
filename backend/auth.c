@@ -188,7 +188,7 @@ static bool workspace_route_exists(const char *screen, const char *selection)
     if (!strcmp(screen, "profile")) return slug_ok(selection);
     if (!*selection)
         return path_choice(screen, (const char *const[]){"", "people", "channels", "groups", "files", "activity",
-            "preferences", "analytics", "settings", "search", "scheduled", "archived", "saved", "threads", NULL});
+            "preferences", "analytics", "settings", "search", "scheduled", "archived", "saved", "threads", "apps", NULL});
     if (!strcmp(screen, "preferences")) return preference_tab_exists(selection);
     if (!strcmp(screen, "settings")) return path_choice(selection,
         (const char *const[]){"general", "people", "members", "invitations", "signup", "groups", "apps", "bots", "data", "audit", NULL});
@@ -219,6 +219,11 @@ static int workspace_page_status(bare_request *r, const Actor *actor, const char
             status = 404;
     } else if (status == 200 && !strcmp(screen, "profile") && !profile_link_visible(&c, selection)) {
         status = 404;
+    } else if (status == 200 && !strcmp(screen, "apps") && *query(r, "channel")) {
+        Id channel = integer(query(r, "channel")), actual = 0;
+        if (!channel || !channel_access(c.db, channel, actor->id, &actual, NULL) || actual != c.workspace ||
+            !number(c.db, "SELECT 1 FROM channels WHERE id=? AND kind<>'dm' AND archived IS NULL", "i", channel))
+            status = 404;
     } else if (status == 200 && !strcmp(screen, "analytics") && !strcmp(selection, "channel")) {
         Id actual = 0;
         c.channel = integer(query(r, "c"));

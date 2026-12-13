@@ -56,7 +56,7 @@ export function createReactions({ api, fragment, showError }) {
       list.append(pill);
       buttons.push(pill);
     }
-    if (count) pill.querySelector(".reaction-count").textContent = count;
+    if (count || pill?.hasAttribute("data-poll-option")) pill.querySelector(".reaction-count").textContent = count;
     else {
       pill?.remove();
       if (!list?.childElementCount) list?.remove();

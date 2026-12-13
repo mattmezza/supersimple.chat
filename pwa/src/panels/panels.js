@@ -332,6 +332,23 @@ export function createPanels(ui) {
       { ...options, params: { bot: id, after } }, { key: key(), id, after, action, show: bots });
   }
 
+  function catalogProps(route, channel = 0) {
+    return {
+      route, channel, api, confirmAction, toast,
+      showApps: apps, showChannel: selectChannel,
+      channels: (getState().data?.channels || []).filter(room => room.kind !== "dm" && !room.archived)
+        .sort((a, b) => a.name.localeCompare(b.name)),
+      showWebhook: (token) => secret("Webhook created", "Send a JSON message to this URL. Copy it now so you can configure your app.",
+        "Incoming webhook URL", `${location.origin}/hooks/slack/${token}`),
+    };
+  }
+
+  function apps(channel = 0, options) {
+    const route = workspacePath() + (channel ? `/c/${channel}` : "") + "/apps";
+    return page("apps", import("./AppCatalog.svelte"), signal => api(route, undefined, { signal }),
+      { ...options, params: { channel } }, catalogProps(route, channel));
+  }
+
   function settings(tab = "general", options) {
     if (tab === "groups") return groups(0, { ...options, history: false });
     if (tab === "people") tab = "members";
@@ -467,8 +484,15 @@ export function createPanels(ui) {
         await refresh();
       },
     };
-    return page("settings", import("./Settings.svelte"), signal => read(base + "/insights/settings", { tab }, signal),
+    const load = async (signal) => {
+      const settings = read(base + "/insights/settings", { tab }, signal);
+      if (tab !== "apps") return settings;
+      const [data, catalog] = await Promise.all([settings, api(base + "/apps", undefined, { signal })]);
+      return { ...data, catalog };
+    };
+    return page("settings", import("./Settings.svelte"), load,
       { ...options, params: { tab, ...filters } }, { tab, base, key: key(), read, toast, show: settings, memberAction, filters,
+        catalog: tab === "apps" ? catalogProps(base + "/apps") : undefined,
         setUrl: (push, params) => setViewUrl(push, { tab, ...params }),
         action: safely((type, data) => actions[type]?.(data)) });
   }
@@ -573,7 +597,7 @@ export function createPanels(ui) {
     clear, clearDetails, clearDialog, clearDrawer, renderDetails, scheduledContent,
     cancelDialogRequest: () => pendingDialog?.abort(),
     search, preferences, activity, syncActivity, archived, scheduled, directory, groups, files, profile, contact,
-    resultPage, threads, analytics, settings, bots, bookmark, pins,
+    resultPage, threads, analytics, settings, apps, bots, bookmark, pins,
     actions: {
       search: () => search(), activity: () => activity(), archived: () => archived(), scheduled: () => scheduled(),
       people: () => directory("people"), groups: () => groups(), channels: () => directory("channels"), files: () => files(),
@@ -601,6 +625,7 @@ export function createPanels(ui) {
       analytics: () => analytics(), "channel-analytics": () => analytics("channel"),
       preferences: () => preferences(), status: () => preferences("status"), settings: () => settings(),
       "workspace-integrations": () => settings("apps"), bots: () => bots(),
+      apps: () => apps(), "channel-apps": () => apps(getChannel().id),
       "new-workspace": () => {
         const base = workspacePath();
         return dialogView("new-workspace", {}, async fields => {

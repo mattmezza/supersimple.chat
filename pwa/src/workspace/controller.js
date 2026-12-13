@@ -17,7 +17,7 @@ import { loadAttachmentImages } from "../timeline/image-preview.js";
 import { bindSlashCommands, isSlashCommand, watchSlashReplies } from "./slash-commands.js";
 
 export function startWorkspace({
-  update, updateMini, createPanels, mountRecent, mountPending, mountThread, mountAttachment,
+  update, updateMini, createPanels, mountRecent, mountPending, mountThread, mountAttachment, mountGifPicker,
   mountScheduleFields, mountPopup, mountPromptFields, mountNotice, mountPlaceholder, dayDivider,
   timelineFragment, reactionFragment, navigateUpdate,
 }) {
@@ -710,6 +710,7 @@ async function loadTimeline({ scroll = false, jump = 0, day = 0, section = 0, la
         !pendingViews.get(slot)?.has(newest.dataset.messageNonce)) newest.classList.add("motion-new-message");
   }
   if (!section) {
+    setGifButton(composer.form,page.dataset.gifs === "1");
     const scrollBefore = scroller.scrollTop;
     const nearBottom = scroller.scrollHeight - scrollBefore - scroller.clientHeight < 90;
     const focus = Number(page.dataset.focusMessage) || jump;
@@ -945,6 +946,8 @@ function resetConversation(id) {
   channelDetails = null;
   update({ channel: null, timezone: "", details: null, commandReply: "", anchored: false, typing: "", timelineLoading: false, resourcesLoading: false });
   closeMessageMenu();
+  closeGifPicker?.();
+  setGifButton(composer.form,false);
   disposeThread();
   panels.clearDetails();
   state.timelineVersion = null;
@@ -1442,6 +1445,7 @@ function updateThreadPosting(channel) {
   const locked = page?.dataset.threadLocked === "1";
   const status = $("#thread-posting-notice");
   form.hidden = !page || locked || !canPost(channel);
+  setGifButton(form,page?.dataset.gifs === "1");
   status.textContent = locked ? "This thread is locked." :
     channel?.joined && !channel.archived && !canPost(channel) ? "Posting is restricted in this channel." : "";
   status.hidden = !status.textContent;
@@ -1506,6 +1510,37 @@ async function afterWrite(channel = state.channel) {
   if (state.channel !== channel || !conversationVisible()) return;
   await loadTimeline({ scroll: true });
   if (state.thread) await loadTimeline({ section: state.thread });
+}
+let closeGifPicker;
+function setGifButton(form, visible) {
+  const button = $("[data-do=pick-gif]",form);
+  if (button) button.hidden = !visible;
+}
+function pickGif(trigger) {
+  if (trigger.hidden || closeGifPicker || !state.channel || trigger.form.hasAttribute("data-scheduled-edit")) return;
+  if (!navigator.onLine) return toast("Reconnect to search GIFs.");
+  const thread = trigger.form.id === "thread-form" ? state.thread : 0;
+  if (!thread && state.editing) return toast("Finish editing before sending a GIF.");
+  const { channel, workspace } = state;
+  const route = path(channel,workspace) + "/gifs";
+  const selections = new WeakMap();
+  const close = mountGifPicker({
+    load: (q, page, signal) => api(`${route}?${new URLSearchParams({ q, page })}`, undefined, { signal }),
+    send: async (choice, q) => {
+      if (workspace !== state.workspace || channel !== state.channel || (thread && thread !== state.thread))
+        throw Error("This conversation is unavailable.");
+      if (!selections.has(choice)) selections.set(choice,nonce());
+      await api(route,{ gif: choice.gif, q, expires: choice.expires, signature: choice.signature,
+        thread, nonce: selections.get(choice) });
+      afterWrite(channel).catch(showError);
+    },
+    close: () => closeGifPicker?.(),
+  });
+  closeGifPicker = () => {
+    closeGifPicker = undefined;
+    close();
+    if (trigger.isConnected) trigger.focus({ preventScroll: true });
+  };
 }
 async function upload(file, options = {}) {
   if (!file?.size) return;
@@ -2472,6 +2507,7 @@ function conversationAction(action, title, detail) {
 }
 
 const operations = {
+  "pick-gif": pickGif,
   sidebar: () => sidebarOpen(!grid.classList.contains("side-open")),
   "dismiss-side": () => {
     if (grid.classList.contains("side-open")) sidebarOpen(false);
@@ -2864,6 +2900,7 @@ async function openLocation(params) {
     ...options, filters: { q: params.get("q") || "", after: +params.get("after") || 0 },
   });
   else if (view === "bots") await panels.bots(+params.get("bot") || 0, +params.get("after") || 0, options);
+  else if (view === "apps") await panels.apps(+params.get("channel") || 0, options);
   else if (view === "analytics") await panels.analytics(params.get("scope") || "workspace", +params.get("days") || 30, options);
   else if (!c) {
     const id = dmSession?.previous ?? state.channel;

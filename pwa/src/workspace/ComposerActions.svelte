@@ -45,6 +45,7 @@
         <button type="button" class="icon-button formatting-toggle" data-do="toggle-format" aria-label="Toggle formatting toolbar" title="Toggle formatting toolbar"><i class="icon i-bold" aria-hidden="true"></i></button>
         <button type="button" class="icon-button attach-button" data-do="attach" title="Attach a file" aria-label="Attach a file"><i class="icon i-plus" aria-hidden="true"></i></button>
         <button type="button" class="icon-button" data-do="emoji" title="Add emoji" aria-label="Add emoji"><i class="icon i-smile" aria-hidden="true"></i></button>
+        <button type="button" class="icon-button gif-button" data-do="pick-gif" title="Add a GIF" aria-label="Add a GIF" aria-haspopup="dialog" hidden>GIF</button>
         <button type="button" class="icon-button" data-do="record-voice" title="Record voice message" aria-label="Record voice message"><i class="icon i-mic" aria-hidden="true"></i></button>
         <button type="button" class="icon-button" data-do="record-video" title="Record video message" aria-label="Record video message"><i class="icon i-video" aria-hidden="true"></i></button>
     </div>
@@ -68,3 +69,8 @@
     </div>
 </div>
 <input type="file" name="attachment" multiple hidden>
+
+<style>
+    .gif-button { font-size: .7rem; font-weight: 700; }
+    .gif-button[hidden], :global([data-scheduled-edit]) .gif-button { display: none; }
+</style>

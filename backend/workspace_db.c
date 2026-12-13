@@ -18,10 +18,12 @@ static bool snapshot_schema_supported(sqlite3 *db)
 {
     static const char *const tables[]={
         "account_mail_requests", "account_tokens", "activity", "audit", "bare_jobs", "bare_migrations", "bare_schedules", "bare_webhook_deliveries", "blob_gc", "bot_channels",
-        "bots", "channel_bookmarks", "channel_members", "channel_reads", "channels", "digest_due",
+        "bots", "channel_bookmarks", "channel_feed_entries", "channel_feeds", "channel_members", "channel_reads",
+        "channel_reminders", "channels", "digest_due",
         "files", "group_channels", "group_members", "hidden_dms", "hook_receipts", "integrations", "invitation_mail_links", "invitations",
         "link_cards", "link_gc", "live_user_versions", "live_workspace_versions", "meeting_remote_closures", "members", "message_links",
-        "message_search", "messages", "organizations", "participants", "pinned_messages", "push_subscriptions",
+        "message_search", "messages", "official_app_channels", "official_app_installations", "official_app_requests",
+        "organizations", "participants", "pinned_messages", "poll_options", "push_subscriptions",
         "reactions", "rooms", "saved", "scheduled_messages", "section_channels", "sections", "sessions",
         "sidebar_orders", "sign_in_limits", "signals", "signup_emails", "signup_links", "signup_rules", "slash_commands", "slash_responses", "thread_followers", "thread_reads",
         "user_groups", "user_preferences", "users", "workspace_placement", "workspace_profile_versions",
@@ -122,6 +124,10 @@ static bool scope_snapshot(sqlite3 *db, Id workspace)
                    "WHERE s.id=CAST(bare_jobs.payload AS INTEGER) AND s.state='pending')) OR "
                    "(kind='attachment_color' AND EXISTS (SELECT 1 FROM files f "
                    "WHERE f.id=CAST(bare_jobs.payload AS INTEGER) AND f.image_color IS NULL)) OR "
+                   "(kind='channel_automation' AND (EXISTS (SELECT 1 FROM channel_feeds f "
+                   "WHERE f.job_id=bare_jobs.id AND bare_jobs.payload=printf('feed:%lld',f.id)) OR "
+                   "EXISTS (SELECT 1 FROM channel_reminders r WHERE r.job_id=bare_jobs.id "
+                   "AND bare_jobs.payload=printf('reminder:%lld',r.id)))) OR "
                    "(kind='bare_webhook_delivery' AND EXISTS (SELECT 1 FROM bare_webhook_deliveries d "
                    "WHERE d.id=bare_jobs.payload AND d.status='pending')))","") &&
         run_sql(db,"DELETE FROM bare_schedules","") &&

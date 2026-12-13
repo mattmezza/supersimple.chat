@@ -660,8 +660,8 @@ static bool membership_notice(Json *message)
 
 static const char *const projection =
     "SELECT "
-    "m.id,m.body,m.source_body IS NULL AS legacy_body,m.created,m.edited,m.user_id,m.thread_id,m.quote_id,m.system_event,m.deleted_at,m.thread_locked,"
-    "CASE WHEN w.message_edit_minutes>0 AND m.system_event NOT IN " UNEDITABLE_NOTICE_EVENTS " "
+    "m.id,m.body,m.klipy_gif,m.source_body IS NULL AS legacy_body,m.created,m.edited,m.user_id,m.thread_id,m.quote_id,m.system_event,m.deleted_at,m.thread_locked,"
+    "CASE WHEN w.message_edit_minutes>0 AND m.klipy_gif IS NULL AND m.system_event NOT IN " UNEDITABLE_NOTICE_EVENTS " "
     "THEN m.created+60*w.message_edit_minutes ELSE 0 END edit_deadline,"
     "CASE WHEN m.deleted_at IS NOT NULL THEN coalesce(" CHAT_SCOPED_NAME("du","dp","?1") ",'A former teammate') END deleter,"
     "scope.revision reaction_revision,"
@@ -674,7 +674,7 @@ static const char *const projection =
     "up.status_text,u.status_text) status_text,"
     "CASE WHEN EXISTS(SELECT 1 FROM active_call_status a WHERE a.workspace_id=scope.workspace_id AND a.user_id=u.id)"
     " THEN NULL WHEN up.status_text IS NULL THEN u.status_until ELSE up.status_until END status_until,"
-    "EXISTS(SELECT 1 FROM bots WHERE user_id=u.id) bot,m.slack_ts IS NOT NULL imported,"
+    "(m.official_app IS NOT NULL OR EXISTS(SELECT 1 FROM bots WHERE user_id=u.id)) bot,m.slack_ts IS NOT NULL imported,"
     "EXISTS(SELECT 1 FROM members wm WHERE wm.user_id=u.id AND wm.workspace_id=scope.workspace_id) workspace_member,"
     "(SELECT id FROM activity WHERE user_id=?2 AND message_id=m.id AND read_at IS NULL) unread_activity,"
     "coalesce((SELECT enabled FROM thread_followers WHERE message_id=m.id AND user_id=?2),m.user_id=?2) followed,"
@@ -698,13 +698,14 @@ static const char *const projection =
     "LEFT JOIN workspace_profiles qp ON qp.workspace_id=scope.workspace_id AND qp.user_id=q.user_id "
     "LEFT JOIN rooms cr ON cr.message_id=m.id ";
 
-static void reaction_button(Buffer *b, const char *emoji, const char *css, bool mine, Id total, bool allowed)
+static void reaction_button(Buffer *b, const char *emoji, const char *css, bool mine, Id total, bool allowed, bool poll_option)
 {
     bare_html_format(b, "<button type=\"button\" class=\"%s%s\" data-action=\"reaction\" aria-pressed=\"%s\" data-emoji=\"%s\"",
                      css, mine?" mine":"", mine?"true":"false", emoji);
     bare_html_attr(b, "aria-disabled", allowed ? NULL : "true");
+    if (poll_option) bare_html_attr(b,"data-poll-option","true");
     bare_html_format(b, "><span>%s</span>", emoji);
-    if (total) bare_html_format(b,"<span class=\"reaction-count\">%lld</span>",total);
+    if (total || poll_option) bare_html_format(b,"<span class=\"reaction-count\">%lld</span>",total);
     bare_html_format(b,"</button>");
 }
 
@@ -714,7 +715,7 @@ static void message_reactions(Buffer *b, Json *react, bool joined)
         bare_html_format(b, "<div class=\"reactions\">");
         for (size_t i = 0; i < json_object_array_length(react); i++) {
             Json *rx = json_object_array_get_idx(react, i);
-            reaction_button(b,str(rx,"emoji"),"reaction",flag(rx,"mine"),val(rx,"total"),joined);
+            reaction_button(b,str(rx,"emoji"),"reaction",flag(rx,"mine"),val(rx,"total"),joined,val(rx,"poll_option")!=0);
         }
         bare_html_format(b, "</div>");
     }
@@ -739,7 +740,7 @@ static void quick_reactions(Buffer *b, Json *prefs, Json *react)
             Json *rx = json_object_array_get_idx(react,j);
             if (!strcmp(emoji,str(rx,"emoji"))) mine = flag(rx,"mine");
         }
-        reaction_button(b,emoji,"icon-button quick-reaction",mine,0,true);
+        reaction_button(b,emoji,"icon-button quick-reaction",mine,0,true,false);
     }
     bare_html_format(b,"</div>");
 }
@@ -869,6 +870,22 @@ static void reply_count(Buffer *b, Id replies)
     bare_html_format(b,"<span>%lld %s</span></button>",replies,replies==1 ? "reply" : "replies");
 }
 
+static Json *message_gif(Json *message)
+{
+    const char *stored=str(message,"klipy_gif");
+    return read_json((bare_str){stored,strlen(stored)});
+}
+
+static void gif_markup(Buffer *b, Json *gif)
+{
+    const char *url=str(gif,"url"), *title=str(gif,"title"), *credit=str(gif,"credit");
+    bare_html_format(b,"<figure class=\"klipy-message\"><a href=\"%s\" target=\"_blank\" rel=\"noopener noreferrer\" aria-label=\"Open GIF\">"
+        "<img src=\"%s\" width=\"%lld\" height=\"%lld\" alt=\"%s\" loading=\"lazy\" referrerpolicy=\"no-referrer\"></a>"
+        "<figcaption>",url,url,val(gif,"width"),val(gif,"height"),*title ? title : "GIF from KLIPY");
+    if (*credit) bare_html_format(b,"%s · ",credit);
+    bare_html_format(b,"Powered by KLIPY</figcaption></figure>");
+}
+
 /* m carries its page-wide "reactions", "files" and "links" rows (see page_rows). */
 static void message_card(Buffer *b, sqlite3 *db, Json *m, const Context *c, Json *prefs, bool joined, bool manage)
 {
@@ -944,7 +961,11 @@ static void message_card(Buffer *b, sqlite3 *db, Json *m, const Context *c, Json
         bare_html_format(b, "%s</span></blockquote>", str(m, "quote_body"));
     }
     bare_html_format(b, "<div class=\"message-body\" data-source=\"%s\">", body);
-    if (channel_notice || membership) {
+    Json *gif=message_gif(m);
+    if (gif) {
+        gif_markup(b,gif);
+        json_object_put(gif);
+    } else if (channel_notice || membership) {
         bare_html_text(b,body);
     } else if (recording) {
         bare_html_format(b, "Saved by %s", who);
@@ -1053,8 +1074,8 @@ static bare_response *timeline_html(Context *context, Json *pages[2], Json *pref
         more[side]=total>count[side];
     }
     bare_html_format(&b,"<div class=\"message-page\" data-latest=\"%lld\" data-revision=\"%lld\" data-focus-message=\"%lld\" "
-         "data-first-unread=\"%lld\" data-can-post=\"%d\" data-thread-locked=\"%d\">",
-         latest,revision,anchored ? around : (Id)0,first_unread,flag(prefs,"can_post"),flag(prefs,"thread_locked"));
+         "data-first-unread=\"%lld\" data-can-post=\"%d\" data-thread-locked=\"%d\" data-gifs=\"%d\">",
+         latest,revision,anchored ? around : (Id)0,first_unread,flag(prefs,"can_post"),flag(prefs,"thread_locked"),flag(prefs,"gifs"));
     if (more[0] && count[0]) timeline_cursor(&b,json_object_array_get_idx(pages[0],count[0]-1),false);
     if (!count[0] && !count[1] && !before && !after) {
         bare_html_format(&b,"<div class=\"empty-state empty-thread\"><span class=\"empty-state-icon\" aria-hidden=\"true\">");
@@ -1101,6 +1122,9 @@ static Json *message_data(const Context *c, Json *m, bool display)
         message_markup(&markup,str(m,"body"),c,display);
     add_text(m,"body_html",markup.data);
     clear(&markup);
+    Json *gif=message_gif(m);
+    json_object_object_del(m,"klipy_gif");
+    if (gif) add(m,"gif",gif);
     if (*str(m,"quote_name")) mention_text_preview(m,"quote_body",c,display);
     return json_object_get(m);
 }
@@ -1118,6 +1142,7 @@ static Json *timeline_data(const Context *c, Json *pages[2], Json *prefs, bool j
     add_int(out,"admin",admin(c));
     add_int(out,"can_post",flag(prefs,"can_post"));
     add_int(out,"thread_locked",flag(prefs,"thread_locked"));
+    add_int(out,"gifs",flag(prefs,"gifs"));
     add_int(out,"calls",app->call_control!=NULL);
     add_int(out,"latest",latest);
     add_int(out,"revision",revision);
@@ -1190,6 +1215,8 @@ bare_response *timeline(bare_request *r)
     add_int(prefs,"can_post",joined && !number(c.db,"SELECT archived FROM channels WHERE id=?","i",c.channel) &&
         channel_post_allowed(c.db,c.channel,c.actor->id));
     add_int(prefs,"thread_locked",thread_locked(c.db,c.channel,thread));
+    add_int(prefs,"gifs",flag(prefs,"can_post") && !flag(prefs,"thread_locked") && klipy_available() &&
+            official_app_enabled(c.db,c.workspace,c.channel,"gifs"));
     Id display=flag(prefs,"show_display");
     bool anchored=around && !before && !after && created;
     Json *older=after ? NULL : timeline_rows(&c,thread,display,created,anchored ? around+1 : bound ? bound : upper,
@@ -1216,8 +1243,12 @@ bare_response *timeline(bare_request *r)
             buf(&ids,",%lld",val(json_object_array_get_idx(pages[side],i),"id"));
     buf(&ids,"]");
     const char *page=ids.failed ? "[]" : ids.data;
-    page_rows(pages,"reactions",rows(c.db,"SELECT message_id,emoji,count(*) total,max(user_id=?) mine FROM reactions "
-        "WHERE message_id IN (SELECT value FROM json_each(?)) GROUP BY message_id,emoji ORDER BY message_id,count(*) DESC,emoji",
+    page_rows(pages,"reactions",rows(c.db,"WITH page_ids AS (SELECT value FROM json_each(?2)), choices AS ("
+        "SELECT message_id,emoji,1 vote,user_id=?1 mine,0 position FROM reactions WHERE message_id IN page_ids "
+        "UNION ALL SELECT p.message_id,p.emoji,0,0,p.position FROM poll_options p "
+        "JOIN messages m ON m.id=p.message_id AND m.deleted_at IS NULL WHERE p.message_id IN page_ids) "
+        "SELECT message_id,emoji,sum(vote) total,max(mine) mine,max(position) poll_option FROM choices "
+        "GROUP BY message_id,emoji ORDER BY message_id,poll_option=0,poll_option,total DESC,emoji",
         "is",c.actor->id,page));
     page_rows(pages,"files",rows(c.db,"SELECT message_id,public_id,name,mime,size,image_width,image_height,image_color FROM files "
         "WHERE message_id IN (SELECT value FROM json_each(?)) ORDER BY id","s",page));
@@ -1264,7 +1295,7 @@ static bool belongs(Context *c, Id id)
 bool message_edit_open(const Context *c, Id id)
 {
     return number(c->db,"SELECT 1 FROM messages m JOIN workspaces w ON w.id=?1 "
-        "WHERE m.id=?2 AND m.channel_id=?3 AND m.deleted_at IS NULL AND w.message_edit_minutes>0 "
+        "WHERE m.id=?2 AND m.channel_id=?3 AND m.deleted_at IS NULL AND m.klipy_gif IS NULL AND w.message_edit_minutes>0 "
         "AND m.system_event NOT IN " UNEDITABLE_NOTICE_EVENTS " "
         "AND m.created+60*w.message_edit_minutes>unixepoch()","iii",c->workspace,id,c->channel)>0;
 }
@@ -1272,7 +1303,7 @@ bool message_edit_open(const Context *c, Id id)
 bool delete_message(const Context *c, Id id)
 {
     bool changed=run_sql(c->db,"UPDATE messages SET deleted_at=unixepoch(),deleted_by=?,body='',source_body=NULL,"
-        "api_text=NULL,api_blocks=NULL,api_attachments=NULL,edited=NULL,quote_id=NULL "
+        "api_text=NULL,api_blocks=NULL,api_attachments=NULL,edited=NULL,quote_id=NULL,klipy_gif=NULL "
         "WHERE id=? AND channel_id=? AND deleted_at IS NULL","iii",c->actor->id,id,c->channel) &&
         sqlite3_changes(c->db)>0;
     if (changed) audit(c->db,c->workspace,c->actor->id,"message.deleted","");
@@ -1330,12 +1361,14 @@ bare_response *reaction_people(bare_request *r)
 /* Mention resolution and link parsing only read, so message_write runs them before it takes the write lock. */
 typedef struct {
     const char *mentions;
+    const char *gif;
     char urls[3][2049];
     unsigned links;
 } Draft;
 
 static bool draft(Draft *d, const Context *c, const char *body, Buffer *mentions)
 {
+    d->gif=NULL;
     d->links = strstr(body, "://") ? message_urls(body, d->urls) : 0;
     bool resolved = resolve_mentions(c->db, c->workspace, c->actor->id, body, mentions);
     d->mentions = mentions->data;
@@ -1355,14 +1388,14 @@ static Id insert_draft(Context *c, const char *body, Draft *d, Id quote, Id thre
         if (existing)
             return number(c->db,
                           "SELECT id FROM messages WHERE id=? AND coalesce(nullif(source_body,''),body)=? AND coalesce(quote_id,0)=? AND "
-                          "coalesce(thread_id,0)=? AND deleted_at IS NULL",
-                          "isii", existing, body, quote, thread);
+                          "coalesce(thread_id,0)=? AND coalesce(klipy_gif,'')=? AND deleted_at IS NULL",
+                          "isiis", existing, body, quote, thread, d->gif ? d->gif : "");
     }
     if (!channel_post_allowed(c->db,c->channel,c->actor->id) || thread_locked(c->db,c->channel,thread))
         return 0;
-    if (!run_sql(c->db,"INSERT INTO messages(channel_id,user_id,body,quote_id,thread_id,nonce,source_body) "
-            "VALUES(?,?,?,nullif(?,0),nullif(?,0),nullif(?,''),?)",
-            "iisiiss",c->channel,c->actor->id,d->mentions?d->mentions:body,quote,thread,nonce,d->mentions?body:""))
+    if (!run_sql(c->db,"INSERT INTO messages(channel_id,user_id,body,quote_id,thread_id,nonce,source_body,klipy_gif) "
+            "VALUES(?,?,?,nullif(?,0),nullif(?,0),nullif(?,''),?,nullif(?,''))",
+            "iisiisss",c->channel,c->actor->id,d->mentions?d->mentions:body,quote,thread,nonce,d->mentions?body:"",d->gif ? d->gif : ""))
         return 0;
     Id id = sqlite3_last_insert_rowid(c->db);
     return (!d->links || store_message_links(c->db,id,d->urls,d->links)) &&
@@ -1376,6 +1409,12 @@ Id insert_message(Context *c, const char *body, Id quote, Id thread, const char 
     Id id = draft(&d, c, body, &mentions) ? insert_draft(c, body, &d, quote, thread, nonce) : 0;
     clear(&mentions);
     return id;
+}
+
+Id insert_klipy_message(Context *c, Json *gif, Id quote, Id thread, const char *nonce)
+{
+    Draft selected={.gif=json_object_to_json_string_ext(gif,JSON_C_TO_STRING_PLAIN)};
+    return insert_draft(c,str(gif,"url"),&selected,quote,thread,nonce);
 }
 
 bare_response *message_write(bare_request *r)

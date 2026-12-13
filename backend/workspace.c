@@ -922,7 +922,7 @@ bare_response *insights(bare_request *r)
                  "AND d.status='delivered') delivered,"
                  "(SELECT count(*) FROM bare_webhook_deliveries d WHERE d.subscription='integration:'||i.id "
                  "AND d.status='failed') failed "
-                 "FROM integrations i LEFT JOIN channels c ON c.id=i.channel_id WHERE i.workspace_id=? AND "
+                 "FROM integrations i LEFT JOIN channels c ON c.id=i.channel_id WHERE i.workspace_id=? AND i.catalog_managed=0 AND "
                  "(i.channel_id IS NULL OR c.members_only=0 OR EXISTS(SELECT 1 FROM channel_members cm WHERE cm.channel_id=c.id "
                  "AND cm.user_id=?)) ORDER BY i.id DESC",
                  "ii", ws, actor));

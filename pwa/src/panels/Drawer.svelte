@@ -58,6 +58,7 @@
   <h3 id="conversation-settings-title">Conversation</h3>
   <div class="conversation-shortcuts">
     {#if !archived && channel.joined}{@render conversationAction("folder-open", "Move to section", "move-channel")}{/if}
+    {#if !dm && !archived}{@render conversationAction("layout-grid", "Apps in this channel", "channel-apps", false)}{/if}
     {@render conversationAction("circle-check", "Mark as read", "mark-read", false)}
   </div>
   {#if manage || data.can_convert || canMakePrivate}

@@ -281,6 +281,7 @@ void chat_schedule(void *context, const bare_worker_control *control)
     const app_state *app = context;
     Id now=time(NULL);
     queue_due_digests(app,now);
+    official_automation_schedule(app,now);
     const char *vapid_key=getenv("CHAT_VAPID_KEY_FILE");
     if (!vapid_key || !*vapid_key) return;
     const bare_schedule_spec periodic = {.name=BARE_STR("notification_delivery"),.every_seconds=20,
@@ -336,6 +337,7 @@ const bare_job_handler chat_job_handlers[] = {
     {"call_push", call_push_job},
     {"account_mail", account_mail_job}, {"invitation_mail", invitation_mail_job}, {"digest_mail", digest_mail_job},
     {"attachment_color", image_preview_job},
+    {"channel_automation", official_automation_job},
     {BARE_WEBHOOK_DELIVERY_JOB, webhook_job},
 };
 const size_t chat_job_handler_count = sizeof(chat_job_handlers)/sizeof(*chat_job_handlers);
