@@ -10,10 +10,21 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.net.Uri
+import android.os.Build
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import chat.supersimple.app.ChatApplication
 import chat.supersimple.app.MainActivity
 import chat.supersimple.app.R
@@ -183,10 +194,12 @@ internal object UnifiedPushNotifications {
 
     private suspend fun removeRegistration(app: ChatApplication, api: ChatApi) {
         val saved = registration(app) ?: return
-        prefs(app).edit().clear().apply()
+        synchronized(actionLock) {
+            prefs(app).edit().clear().apply()
+            val manager = app.getSystemService(NotificationManager::class.java)
+            manager.activeNotifications.filter { it.id == CallNotification }.forEach { manager.cancel(it.tag, it.id) }
+        }
         UnifiedPush.unregister(app, saved.instance)
-        val manager = app.getSystemService(NotificationManager::class.java)
-        manager.activeNotifications.filter { it.id == CallNotification }.forEach { manager.cancel(it.tag, it.id) }
         if (saved.origin == api.origin && api.hasSession) {
             try {
                 withTimeoutOrNull(2_500L) {
@@ -235,21 +248,44 @@ internal object UnifiedPushNotifications {
         } catch (_: JSONException) {
             return
         }
-        inCallback(app) {
-            val current = registration(app)?.takeIf { it.instance == instance } ?: return@inCallback
-            val api = app.api.value
-            if (!matches(app, api, current) || !canNotify(app)) return@inCallback
-            when (notice.optString("kind")) {
-                "call", "call_cancel" -> {
-                    val invite = CallInvite(notice.optLong("workspace"), notice.optLong("channel"),
-                        notice.optString("room"), notice.optLong("expires"))
-                    if (!invite.valid(now())) return@inCallback
-                    if (notice.optString("kind") == "call") notifyCall(app, api, current, invite)
-                    else cancelCall(app, api, current, invite)
+        val current = registration(app)?.takeIf { it.instance == instance } ?: return
+        val api = app.api.value
+        if (!matches(app, api, current) || !canNotify(app)) return
+        when (notice.optString("kind")) {
+            "call", "call_cancel" -> {
+                val invite = CallInvite(notice.optLong("workspace"), notice.optLong("channel"),
+                    notice.optString("room"), notice.optLong("expires"))
+                if (!invite.valid(now())) return
+                if (notice.optString("kind") == "call") {
+                    if (app.foreground) return
+                    enqueueCallBackup(app, invite, instance)
+                    inCallback(app) { notifyCall(app, api, current, invite) }
+                } else {
+                    cancelCall(app, api, current, invite)
                 }
-                "activity" -> ActivityNotifications.refresh(app, api)
             }
+            "activity" -> inCallback(app) { ActivityNotifications.refresh(app, api) }
         }
+    }
+
+    private fun enqueueCallBackup(app: ChatApplication, invite: CallInvite, instance: String) {
+        val request = OneTimeWorkRequestBuilder<IncomingPushCallWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setInputData(workDataOf("workspace" to invite.workspace, "channel" to invite.channel,
+                "room" to invite.room, "expires" to invite.expires, "instance" to instance))
+        if (Build.VERSION.SDK_INT >= 31) request.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+        WorkManager.getInstance(app).enqueueUniqueWork("incoming-push-${invite.room}", ExistingWorkPolicy.KEEP, request.build())
+    }
+
+    suspend fun retryCall(app: ChatApplication, work: Data) {
+        val instance = work.getString("instance") ?: return
+        val invite = CallInvite(work.getLong("workspace", 0), work.getLong("channel", 0),
+            work.getString("room").orEmpty(), work.getLong("expires", 0))
+        if (!invite.valid(now())) return
+        val current = registration(app)?.takeIf { it.instance == instance } ?: return
+        val api = app.api.value
+        if (matches(app, api, current) && canNotify(app))
+            withTimeoutOrNull(8_000L) { notifyCall(app, api, current, invite) }
     }
 
     private suspend fun fetchCall(api: ChatApi, current: Registration, invite: CallInvite): JSONObject? {
@@ -264,6 +300,7 @@ internal object UnifiedPushNotifications {
     private suspend fun notifyCall(app: ChatApplication, api: ChatApi, current: Registration, invite: CallInvite) {
         if (app.foreground) return
         callLock.withLock {
+            if (!invite.valid(now()) || !matches(app, api, current) || hasCallProof(app, invite)) return@withLock
             val manager = app.getSystemService(NotificationManager::class.java)
             if (manager.activeNotifications.any { it.tag == invite.room && it.id == CallNotification }) return@withLock
             val entry = fetchCall(api, current, invite) ?: return@withLock
@@ -274,12 +311,6 @@ internal object UnifiedPushNotifications {
                 .appendQueryParameter("c", invite.channel.toString()).build()
             val link = base.buildUpon().appendQueryParameter("call", invite.room).build()
             val answerToken = token()
-            synchronized(actionLock) {
-                // A live token suppresses duplicate alerts, including after the notification is dismissed.
-                val settings = prefs(app)
-                if (settings.getString("answer:${invite.room}", null) != null) return@withLock
-                saveCallProof(app, invite, "${current.instance}:$answerToken")
-            }
             val answer = PendingIntent.getActivity(app, 0,
                 Intent(AnswerCallAction, link, app, MainActivity::class.java).putExtra(AnswerToken, answerToken),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -306,9 +337,18 @@ internal object UnifiedPushNotifications {
                 .setOnlyAlertOnce(true)
                 .setTimeoutAfter(remaining * 1_000)
                 .build()
-            if (canNotify(app)) NotificationManagerCompat.from(app).notify(invite.room, CallNotification, notice)
+            synchronized(actionLock) {
+                if (!matches(app, api, current) || !invite.valid(now()) || !canNotify(app) || hasCallProof(app, invite))
+                    return@withLock
+                // A live token suppresses duplicate alerts, including after the notification is dismissed.
+                saveCallProof(app, invite, "${current.instance}:$answerToken")
+                NotificationManagerCompat.from(app).notify(invite.room, CallNotification, notice)
+            }
         }
     }
+
+    private fun hasCallProof(app: ChatApplication, invite: CallInvite): Boolean =
+        prefs(app).getString("answer:${invite.room}", null) != null
 
     private fun saveCallProof(app: ChatApplication, invite: CallInvite, proof: String) {
         val settings = prefs(app)
@@ -320,11 +360,11 @@ internal object UnifiedPushNotifications {
         editor.putString("answer:${invite.room}", "${invite.expires}:$proof").apply()
     }
 
-    private suspend fun cancelCall(app: ChatApplication, api: ChatApi, current: Registration, invite: CallInvite) {
-        callLock.withLock {
+    private fun cancelCall(app: ChatApplication, api: ChatApi, current: Registration, invite: CallInvite) {
+        synchronized(actionLock) {
             if (matches(app, api, current) && invite.valid(now())) {
                 // The cancel can arrive before the initial invitation on another delivery path.
-                synchronized(actionLock) { saveCallProof(app, invite, "cancelled") }
+                saveCallProof(app, invite, "cancelled")
                 dismissCall(app, invite.room)
             }
         }
@@ -417,5 +457,19 @@ class DeclinePushCallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val pending = goAsync()
         UnifiedPushNotifications.decline(context.applicationContext as ChatApplication, intent, pending::finish)
+    }
+}
+
+class IncomingPushCallWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
+    override suspend fun doWork(): Result {
+        val app = applicationContext as ChatApplication
+        try {
+            UnifiedPushNotifications.retryCall(app, inputData)
+        } catch (_: IOException) {
+            // The short invitation window supersedes WorkManager's normal retry schedule.
+        } catch (_: SecurityException) {
+            // Notification permission may have changed since the push was received.
+        }
+        return Result.success()
     }
 }
