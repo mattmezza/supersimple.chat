@@ -120,6 +120,7 @@ class MainActivity : ComponentActivity() {
                                                     panel = panel.panel.name,
                                                     workspace = workspace.id,
                                                     workspaceName = workspace.name,
+                                                    workspaces = state.chat.workspaces,
                                                     api = api,
                                                     id = panel.id,
                                                     onBack = model::back,

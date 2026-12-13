@@ -2594,6 +2594,25 @@ with sqlite3.connect(sys.argv[1]) as db:
     });
     assert.equal(signal.status(),201,await signal.text());
     await dot.waitFor(timeout);
+    await owner.locator('#activity-button').click();
+    const activity=owner.locator('.activity-page');
+    const activityWorkspace=activity.getByLabel('Workspace',{exact:true});
+    await activityWorkspace.waitFor(timeout);
+    assert.equal(await activityWorkspace.inputValue(),String(ws));
+    const otherActivity=activity.getByText(/check workspace badges/);
+    assert.equal(await otherActivity.count(),0);
+    const marked=owner.waitForResponse(response=>new URL(response.url()).pathname===`/w/${ws}/activity` &&
+        response.request().method()==='POST');
+    await activity.getByRole('button',{name:'Mark all as read'}).click();
+    assert.equal((await marked).status(),200);
+    assert.ok((await json(owner,'/activity?unread=1')).some(row=>row.workspace_id===secondWorkspace));
+    await activityWorkspace.selectOption('0');
+    await otherActivity.waitFor(timeout);
+    await activityWorkspace.selectOption(String(secondWorkspace));
+    await owner.waitForURL(url=>url.searchParams.get('activity_workspace')===String(secondWorkspace));
+    await owner.reload();
+    await otherActivity.waitFor(timeout);
+    assert.equal(await activityWorkspace.inputValue(),String(secondWorkspace));
     await rail.click();
     const otherWorkspace=owner.locator(`#workspace-menu [data-switch="${secondWorkspace}"]`);
     assert.equal(await otherWorkspace.locator('[data-workspace-unread]').textContent(),'1');

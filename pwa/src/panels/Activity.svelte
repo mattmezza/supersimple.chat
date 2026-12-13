@@ -4,7 +4,7 @@
   import Icon from "./Icon.svelte";
   import Avatar from "../workspace/Avatar.svelte";
   import { conversation, date, modified } from "./presentation.js";
-  let { initial, unread, read, base, toggle, snooze, mark, jump, toast, container, register } = $props();
+  let { initial, unread, scope, workspaces, load, toggle, snooze, mark, jump, toast, container, register } = $props();
   let data = $state(untrack(() => initial));
   let busy = $state(false);
   let loadBusy = $state(false);
@@ -22,7 +22,7 @@
     request = current;
     requestedVersion = version;
     try {
-      const next = await read(base + "/activity", { unread: +unread }, current.signal);
+      const next = await load(0, current.signal);
       if (current.signal.aborted) return;
       const active = feed.contains(document.activeElement) ? document.activeElement : null;
       const scroll = container.scrollTop;
@@ -48,7 +48,7 @@
     if (loadBusy) return;
     loadBusy = true;
     try {
-      const next = await read(base + "/activity", { unread: +unread, before: moreCursor });
+      const next = await load(moreCursor);
       data = { ...data, rows: [...data.rows.slice(0, -1), ...next.rows], next: next.rows.length > 40 ? next.rows[39].id : 0, extended: true };
     } catch (error) { toast(error.message); }
     finally { loadBusy = false; }
@@ -89,6 +89,16 @@
     <div class="feature-filter">
       <button type="button" class="secondary" aria-pressed={!unread} data-activity-filter="0" onclick={() => toggle(false)}>All activity</button>
       <button type="button" class="secondary" aria-pressed={unread} data-activity-filter="1" onclick={() => toggle(true)}>Unread</button>
+      {#if workspaces.length > 1}
+        <label class="workspace-filter">Workspace
+          <select value={scope} onchange={(event) => toggle(unread, +event.currentTarget.value)}>
+            <option value={0}>All workspaces</option>
+            {#each workspaces as workspace (workspace.id)}
+              <option value={workspace.id}>{workspace.name}</option>
+            {/each}
+          </select>
+        </label>
+      {/if}
     </div>
     <div class="feature-list" data-activity-feed={data.latest + ':' + data.unread_count} data-unread-only={+unread} bind:this={feed}>
       {#each (data.extended ? data.rows.slice(0, data.next ? -1 : undefined) : data.rows.slice(0, 40)) as row (row.id)}
@@ -107,3 +117,8 @@
       data-activity-more={moreCursor} disabled={loadBusy} onclick={more}>Load more</button></nav>{/if}
   </div>
 </div>
+
+<style>
+  .workspace-filter { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .workspace-filter select { width: auto; min-width: 0; max-width: 100%; }
+</style>

@@ -2840,8 +2840,10 @@ async function openLocation(params) {
   if (w && w !== state.workspace) await switchWorkspace(w, c, null);
   if (c && (!view || c !== state.channel)) await selectChannel(c, { push: view ? null : false, jump: m, thread: t });
   if (view === "dm") await composeDM(options);
-  else if (view === "activity") await panels.activity(params.get("unread") === "1", options);
-  else if (view === "preferences") await panels.preferences(params.get("tab") || "profile", options);
+  else if (view === "activity") {
+    const scope = params.get("activity_workspace");
+    await panels.activity(params.get("unread") === "1", options, scope === "all" ? 0 : Number(scope) || undefined);
+  } else if (view === "preferences") await panels.preferences(params.get("tab") || "profile", options);
   else if (view === "search") await panels.search(params.get("q") || "", options);
   else if (view === "scheduled") await panels.scheduled(options);
   else if (view === "archived") await panels.archived(options);

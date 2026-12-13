@@ -215,6 +215,7 @@ static const bare_route routes[] = {
     ROUTE(BARE_GET, "/activity", BARE_SESSION, activity_feed),
     ROUTE(BARE_GET, "/w/{workspace}/activity", BARE_SESSION, activity_feed),
     SESSION_API("/activity", activity_read_input, ok_output, activity_write),
+    SESSION_API("/w/{workspace}/activity", activity_read_input, ok_output, activity_write),
     ROUTE(BARE_GET, "/w/{workspace}/c/{channel}/mentions", BARE_SESSION, mention_picker),
     ROUTE(BARE_GET, "/w/{workspace}/c/{channel}/notification", BARE_SESSION, conversation_notification),
     SESSION_API("/w/{workspace}/c/{channel}/notification", conversation_notification_input, ok_output, conversation_notification),

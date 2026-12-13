@@ -182,21 +182,28 @@ export function createPanels(ui) {
     return version && refreshActivity?.(version);
   }
 
-  function activity(unread = false, options) {
+  function activity(unread = false, options, requestedWorkspace) {
+    const { data, workspace } = getState();
+    const workspaces = data?.workspaces || [];
+    const scope = requestedWorkspace === 0 || workspaces.some(({ id }) => id === requestedWorkspace)
+      ? requestedWorkspace : workspace || 0;
     const base = accountBase();
-    const toggle = (filter) => activity(filter);
+    const toggle = (filter, nextWorkspace = scope) => activity(filter, undefined, nextWorkspace);
+    const load = (before, signal) => read(base + "/activity", { unread: +unread, workspace: scope, before }, signal);
+    const reload = () => activity(unread, { history: false }, scope);
     const mark = async (id) => {
-      await api("/activity", { id });
+      const current = viewVersion();
+      await api(!id && scope ? `/w/${scope}/activity` : "/activity", { id });
       if (id) return;
       await refresh();
-      if (getState().view === "activity" && unread) await activity(true, { history: false });
+      if (viewVersion() === current && !pendingPage && unread) await reload();
     };
     const snooze = safely((resume) => {
       const current = viewVersion();
       const save = async (until) => {
         setAccount(await api(base + "/account/snooze", { until }));
         await refresh();
-        if (viewVersion() === current) await activity(unread, { history: false });
+        if (viewVersion() === current && !pendingPage) await reload();
         toast(until ? "Notifications snoozed." : "Notifications resumed.");
       };
       if (resume) return save(0);
@@ -207,9 +214,9 @@ export function createPanels(ui) {
       refreshActivity = callback;
       return () => { if (refreshActivity === callback) refreshActivity = undefined; };
     };
-    return page("activity", import("./Activity.svelte"), signal => read(base + "/activity", { unread: +unread }, signal),
-      { ...options, params: { unread: +unread } }, initial => ({
-        initial, unread, read, base, toggle, snooze, mark, jump: jumpToActivity, toast, container: panel, register,
+    return page("activity", import("./Activity.svelte"), signal => load(0, signal),
+      { ...options, params: { unread: +unread, activity_workspace: scope === workspace ? "" : scope || "all" } }, initial => ({
+        initial, unread, scope, workspaces, load, toggle, snooze, mark, jump: jumpToActivity, toast, container: panel, register,
       }), () => { void syncActivity(); });
   }
 

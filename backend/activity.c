@@ -449,18 +449,26 @@ bare_response *activity_feed(bare_request *r)
 {
     Context c;
     if (!context_open(&c,r,false)) return problem(r,403,"Please sign in.");
+    const char *workspace_filter=query(r,"workspace");
+    Id workspace=integer(workspace_filter);
+    if (*workspace_filter && strcmp(workspace_filter,"0") && (!workspace ||
+            !number(c.db,"SELECT 1 FROM members WHERE user_id=? AND workspace_id=?","ii",c.actor->id,workspace))) {
+        context_close(&c);
+        return problem(r,404,"Workspace unavailable.");
+    }
     bool unread=!strcmp(query(r,"unread"),"1");
     Id cursor=integer(query(r,"before"));
     bool fragment=!strcmp(query(r,"fragment"),"1");
     bool data=!strcmp(query(r,"data"),"1");
     Id latest=(fragment || data) && !cursor ? activity_latest(c.db,c.actor->id) : 0;
     Id total=(fragment || data) && !cursor ? activity_count(c.db,c.actor->id) : 0;
-    Json *list=activity_rows(c.db,c.actor->id,0,cursor,0,unread,41);
+    Json *list=activity_rows(c.db,c.actor->id,workspace,cursor,0,unread,41);
     Json *me=(fragment || data) && !cursor ? account_profile(c.db,c.actor->id,preference_workspace(&c)) : NULL;
     context_close(&c);
     if (data) {
         Json *out=json_object_new_object();
         add(out,"rows",list);
+        add_int(out,"workspace",workspace);
         add_int(out,"latest",latest);
         add_int(out,"unread_count",total);
         add_int(out,"snoozed_until",val(me,"snoozed_until"));
@@ -528,15 +536,15 @@ bare_response *activity_write(bare_request *r)
     if (activity_read_input_bind(r,&p)!=BARE_OK) return problem(r,422,"Activity could not be updated.");
     Context c;
     if (!context_open(&c,r,true)) return problem(r,403,"Please sign in.");
-    Id id=p.id;
+    const char *statement="UPDATE activity SET read_at=unixepoch() WHERE user_id=?1 AND read_at IS NULL "
+        "AND (?2=0 OR id=?2) AND (?3=0 OR EXISTS(SELECT 1 FROM messages m JOIN channels c ON c.id=m.channel_id "
+        "WHERE m.id=activity.message_id AND c.workspace_id=?3))";
     bool saved=true;
     if (p.has_ids) {
         for (size_t i=0;saved && i<p.ids.count;i++)
-            saved=run_sql(c.db,"UPDATE activity SET read_at=unixepoch() WHERE user_id=? AND id=? AND read_at IS NULL",
-                "ii",c.actor->id,(Id)p.ids.items[i]);
+            saved=run_sql(c.db,statement,"iii",c.actor->id,(Id)p.ids.items[i],c.workspace);
     } else {
-        saved=run_sql(c.db,"UPDATE activity SET read_at=unixepoch() WHERE user_id=?1 AND read_at IS NULL AND (?2=0 OR id=?2)",
-            "ii",c.actor->id,id);
+        saved=run_sql(c.db,statement,"iii",c.actor->id,p.id,c.workspace);
     }
     saved=saved && context_commit(&c);
     context_close(&c);

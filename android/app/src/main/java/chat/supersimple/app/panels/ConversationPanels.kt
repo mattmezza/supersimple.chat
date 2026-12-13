@@ -35,6 +35,7 @@ import chat.supersimple.app.chat.ChatAvatar
 import chat.supersimple.app.chat.ChatConversationIcon
 import chat.supersimple.app.chat.ChatIconButton
 import chat.supersimple.app.chat.ChatSchedulePicker
+import chat.supersimple.app.chat.ChatWorkspace
 import chat.supersimple.app.chat.chatDateTime
 import chat.supersimple.app.data.ChatApi
 import java.time.Instant
@@ -66,15 +67,20 @@ internal fun RecentPanel(workspace: Long, api: ChatApi, visited: List<Long>, ope
 }
 
 @Composable
-internal fun ActivityPanel(workspace: Long, api: ChatApi, allWorkspaces: Boolean, open: PanelOpen) {
+internal fun ActivityPanel(workspace: Long, api: ChatApi, workspaces: List<ChatWorkspace>, open: PanelOpen) {
     var filter by rememberSaveable { mutableStateOf("") }
+    var selectedWorkspace by rememberSaveable(workspace) { mutableStateOf(workspace) }
+    var supportsWorkspaceFilter by remember(api) { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var snooze by remember { mutableStateOf(false) }
     var custom by remember { mutableStateOf(false) }
     val coroutine = rememberCoroutineScope()
-    val feed = rememberPanelFeed(workspace, filter) { cursor ->
-        val data = api.get(panelPath("/w/$workspace/activity", "before" to cursor, "unread" to if (filter == "unread") 1 else 0))
+    val scope = if (selectedWorkspace == 0L || workspaces.any { it.id == selectedWorkspace }) selectedWorkspace else workspace
+    val feed = rememberPanelFeed(workspace, scope, filter) { cursor ->
+        val data = api.get(panelPath("/w/$workspace/activity", "workspace" to scope, "before" to cursor,
+            "unread" to if (filter == "unread") 1 else 0))
+        supportsWorkspaceFilter = data.has("workspace")
         val rows = data.optJSONArray("rows").objects()
         PanelPage(rows.take(40), rows.getOrNull(40)?.let { rows[39].optLong("id") } ?: 0, data)
     }
@@ -111,8 +117,9 @@ internal fun ActivityPanel(workspace: Long, api: ChatApi, allWorkspaces: Boolean
             TextButton(enabled = !busy, onClick = { if (snoozed) setSnooze(0) else snooze = true }) {
                 Text(if (snoozed) "Resume notifications" else "Snooze notifications")
             }
-            TextButton(enabled = !busy, onClick = {
-                runUpdate { api.post("/activity", panelObject("id" to 0)) }
+            TextButton(enabled = !busy && feed.data.has("rows"), onClick = {
+                val route = if (scope != 0L && supportsWorkspaceFilter) "/w/$scope/activity" else "/activity"
+                runUpdate { api.post(route, panelObject("id" to 0)) }
             }) { Text("Mark all as read") }
         }
         if (snoozed) Text(
@@ -125,13 +132,20 @@ internal fun ActivityPanel(workspace: Long, api: ChatApi, allWorkspaces: Boolean
             filter = it
             error = ""
         }
+        if (supportsWorkspaceFilter && workspaces.size > 1) {
+            Column(Modifier.padding(horizontal = 14.dp)) {
+                val options = listOf("0" to "All workspaces") + workspaces.map { it.id.toString() to it.name }
+                ManageChoice("Workspace", scope.toString(), options) {
+                    selectedWorkspace = it.toLong()
+                    error = ""
+                }
+            }
+        }
         if (error.isNotBlank()) PanelError(error)
-        val rows = if (allWorkspaces) feed.rows else feed.rows.filter { it.optLong("workspace_id") == workspace }
         PanelFeedList(
             feed, Icons.Outlined.NotificationsNone,
             if (filter == "unread") "You’re all caught up" else "No activity yet",
             "New activity will appear here.",
-            rows = rows,
         ) { row ->
             val author = row.panelText("author", "Teammate")
             val description = ActivityReason.getOrElse(row.optInt("reason")) { ActivityReason[0] }

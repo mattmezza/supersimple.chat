@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import chat.supersimple.app.chat.ChatEmpty
 import chat.supersimple.app.chat.ChatPanel
 import chat.supersimple.app.chat.ChatToolbar
+import chat.supersimple.app.chat.ChatWorkspace
 import chat.supersimple.app.data.ChatApi
 import chat.supersimple.app.data.PushStatus
 import kotlinx.coroutines.CancellationException
@@ -74,6 +75,7 @@ internal fun PanelScreen(
     onOpenWorkspaceMessage: ((Long, Long, Long, Long) -> Unit)? = null,
     pushStatus: PushStatus = PushStatus.OFF,
     onChooseDistributor: () -> Unit = {},
+    workspaces: List<ChatWorkspace> = emptyList(),
 ) {
     var nestedScreens by rememberSaveable(panel, workspace) { mutableStateOf(arrayListOf<String>()) }
     var nestedIds by rememberSaveable(panel, workspace) { mutableStateOf(longArrayOf()) }
@@ -127,7 +129,7 @@ internal fun PanelScreen(
                             onPerson = { select("Profile", it) },
                         )
                         "Recent" -> RecentPanel(workspace, api, recentConversationIds, open)
-                        "Activity" -> ActivityPanel(workspace, api, onOpenWorkspaceMessage != null, open)
+                        "Activity" -> ActivityPanel(workspace, api, workspaces.takeIf { onOpenWorkspaceMessage != null }.orEmpty(), open)
                         "Threads" -> ThreadsPanel(workspace, api, open)
                         "Saved" -> SavedPanel(workspace, api, open)
                         "Archived" -> ArchivedPanel(workspace, api, onOpenConversation)
