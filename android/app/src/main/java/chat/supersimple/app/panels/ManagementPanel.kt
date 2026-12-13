@@ -44,6 +44,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import chat.supersimple.app.data.ChatApi
+import chat.supersimple.app.data.PushStatus
 import chat.supersimple.app.data.objects as wireObjects
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -51,7 +52,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 @Composable
-fun ManagementPanel(
+internal fun ManagementPanel(
     panel: String,
     workspace: Long,
     workspaceName: String,
@@ -65,6 +66,8 @@ fun ManagementPanel(
     onOpenThread: (Long, Long, Long) -> Unit = { _, _, _ -> },
     notificationsEnabled: Boolean = false,
     onNotificationsChange: (Boolean) -> Unit = {},
+    pushStatus: PushStatus = PushStatus.OFF,
+    onChooseDistributor: () -> Unit = {},
 ) {
     if (panel == "SignOut") {
         ManageConfirmation("Sign out?", "Sign out of ${api.origin} on this device.", "Sign out", onBack, onSignOut)
@@ -125,7 +128,7 @@ fun ManagementPanel(
                     "Profile" -> ProfileManagement(requireNotNull(content), id, base, api, actions, onOpenConversation)
                     "Status" -> StatusManagement(requireNotNull(content).optJSONObject("account") ?: JSONObject(), base, api, actions)
                     "Preferences" -> PreferencesManagement(requireNotNull(content), base, api, actions, notificationsEnabled,
-                        onNotificationsChange, onChangeServer)
+                        onNotificationsChange, pushStatus, onChooseDistributor, onChangeServer)
                     "WorkspaceSettings" -> WorkspaceManagement(requireNotNull(content), workspaceName, base, api, actions)
                     "ChannelDetails" -> ChannelManagement(requireNotNull(content), id, base, api, actions, onOpenConversation,
                         onOpenMessage, onOpenThread, onBack)
@@ -136,7 +139,7 @@ fun ManagementPanel(
                             TextButton(onClick = onChangeServer) { Text("Change server") }
                         }
                         ManageCard("Notifications") {
-                            ManageSwitch("Android notifications", notificationsEnabled, onNotificationsChange)
+                            AndroidNotificationSettings(notificationsEnabled, onNotificationsChange, pushStatus, onChooseDistributor)
                             Text("Android can manage sound and delivery in the system settings for this app.",
                                 style = MaterialTheme.typography.bodySmall)
                         }
@@ -144,6 +147,30 @@ fun ManagementPanel(
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun AndroidNotificationSettings(
+    enabled: Boolean,
+    onChange: (Boolean) -> Unit,
+    status: PushStatus,
+    onChooseDistributor: () -> Unit,
+) {
+    ManageSwitch("Android notifications", enabled, onChange)
+    if (!enabled) return
+    val description = when (status) {
+        PushStatus.OFF -> null
+        PushStatus.UNAVAILABLE -> "This server hasn’t enabled Android background push."
+        PushStatus.NO_DISTRIBUTOR -> "Install a UnifiedPush distributor to get incoming call alerts in the background."
+        PushStatus.CHOOSE_DISTRIBUTOR -> "Choose a distributor to get incoming call alerts in the background."
+        PushStatus.REGISTERING -> "Connecting to your push distributor…"
+        PushStatus.ACTIVE -> "Background push is active."
+        PushStatus.FAILED -> "Background push couldn’t connect."
+    }
+    if (description != null) Text(description, style = MaterialTheme.typography.bodySmall)
+    if (status in listOf(PushStatus.CHOOSE_DISTRIBUTOR, PushStatus.ACTIVE, PushStatus.FAILED)) {
+        TextButton(onClick = onChooseDistributor) { Text("Choose push distributor") }
     }
 }
 

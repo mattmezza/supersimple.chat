@@ -49,13 +49,14 @@ import chat.supersimple.app.chat.ChatEmpty
 import chat.supersimple.app.chat.ChatPanel
 import chat.supersimple.app.chat.ChatToolbar
 import chat.supersimple.app.data.ChatApi
+import chat.supersimple.app.data.PushStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
 @Composable
-fun PanelScreen(
+internal fun PanelScreen(
     panel: String,
     workspace: Long,
     workspaceName: String,
@@ -71,6 +72,8 @@ fun PanelScreen(
     onNotificationsChange: (Boolean) -> Unit = {},
     recentConversationIds: List<Long> = emptyList(),
     onOpenWorkspaceMessage: ((Long, Long, Long, Long) -> Unit)? = null,
+    pushStatus: PushStatus = PushStatus.OFF,
+    onChooseDistributor: () -> Unit = {},
 ) {
     var nestedScreens by rememberSaveable(panel, workspace) { mutableStateOf(arrayListOf<String>()) }
     var nestedIds by rememberSaveable(panel, workspace) { mutableStateOf(longArrayOf()) }
@@ -146,6 +149,8 @@ fun PanelScreen(
                 onOpenThread = onOpenThread,
                 notificationsEnabled = notificationsEnabled,
                 onNotificationsChange = onNotificationsChange,
+                pushStatus = pushStatus,
+                onChooseDistributor = onChooseDistributor,
             )
         }
     }

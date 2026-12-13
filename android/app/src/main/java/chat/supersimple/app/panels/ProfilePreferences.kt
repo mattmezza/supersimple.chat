@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
 import chat.supersimple.app.data.ChatApi
+import chat.supersimple.app.data.PushStatus
 import chat.supersimple.app.data.flag
 import chat.supersimple.app.data.obj as fields
 import chat.supersimple.app.data.text
@@ -180,6 +181,8 @@ internal fun PreferencesManagement(
     actions: ManageActions,
     notificationsEnabled: Boolean,
     onNotificationsChange: (Boolean) -> Unit,
+    pushStatus: PushStatus,
+    onChooseDistributor: () -> Unit,
     onChangeServer: () -> Unit,
 ) {
     val account = data.optJSONObject("account") ?: JSONObject()
@@ -238,7 +241,7 @@ internal fun PreferencesManagement(
                 choice("accent", "Accent color", "workspace", listOf("workspace" to "Workspace default") + palettes)
             }
             "notifications" -> {
-                ManageSwitch("Android notifications", notificationsEnabled, onNotificationsChange)
+                AndroidNotificationSettings(notificationsEnabled, onNotificationsChange, pushStatus, onChooseDistributor)
                 choice("notify", "Notify me about", "mentions", listOf("mentions" to "DMs, mentions, and followed threads",
                     "all" to "All messages", "nothing" to "Nothing"))
                 toggle("push", "Allow notification delivery", true)
