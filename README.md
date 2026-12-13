@@ -240,7 +240,7 @@ From **Workspace settings → Invitations**, invite teammates by email. Copy the
 | Administration | Workspace roles, guests, managed invitations, email-domain or address-list signup, password reset, user groups with automatic channel enrollment, channel managers, workspace icons, OIDC through a broker, configurable retention, and an audit log | SCIM, custom roles, organization-wide policy enforcement, legal holds, eDiscovery, DLP, and compliance integrations are outside current coverage. |
 | Analytics | 7-, 30-, and 90-day workspace, organization, and channel views. Storage totals by workspace and seat, with search and pagination. | Organization figures cover workspaces the requester administers. Slack's read activity, admin analytics API, and enterprise reporting integrations are outside current coverage. |
 | Activity and preferences | Personal and group mentions, `@all`, `@here`, activity inbox, Web Push, daily email digest, presence overrides, expiring status, avatars, display names, workspace-specific preferences, personal corner radius, Geist and Geist Mono | Super Simple Chat uses browser Web Push on supported platforms, including installed Home Screen apps on iOS and iPadOS. Preferences and delivery controls cover the Super Simple Chat PWA. |
-| Apps and automation | Workspace bot tokens with explicit channel grants, Slack Web API compatibility for common bot operations, incoming webhooks, signed message events, and workspace or channel slash commands | Slack Marketplace installation, OAuth, Socket Mode, full Block Kit interactivity, Workflow Builder, and vendor-hosted Slack-only apps are outside current coverage. |
+| Apps and automation | Official app catalog, optional admin approval, workspace bot tokens with explicit channel grants, common Slack Web API methods, webhooks, signed message events, and slash commands | Slack Marketplace installation, OAuth, Socket Mode, full Block Kit interactivity, Workflow Builder, and vendor-hosted Slack-only apps are outside current coverage. |
 
 [Slack plans and features](https://slack.com/help/articles/115003205446-Slack-plans-and-features) · [Slack JSON export format](https://slack.com/help/articles/220556107-How-to-read-Slack-data-exports)
 
@@ -337,7 +337,7 @@ await chat.chat.postMessage({ channel: channels[0].id, text: "*Build complete*" 
 | Messages | `chat.postMessage`, `chat.update`, `chat.delete` |
 | Reactions | `reactions.add`, `reactions.remove` |
 
-Responses use Slack-style `ok`, `error`, string IDs, message timestamps, and pagination cursors. Use the IDs Super Simple Chat returns. The API preserves submitted blocks and renders common text, fields, and links in Super Simple Chat. Use a Super Simple Chat bot token even if the client previously used a Slack token. Vendor-hosted apps such as GIPHY and Klipy require vendor support to install against Super Simple Chat. [Slack SDK Web API reference](https://docs.slack.dev/tools/node-slack-sdk/web-api/)
+Responses use Slack-style `ok`, `error`, string IDs, message timestamps, and pagination cursors. Use the IDs Super Simple Chat returns. The API preserves submitted blocks and renders common text, fields, and links in Super Simple Chat. Use a Super Simple Chat bot token even if the client previously used a Slack token. Vendor-hosted Slack apps require vendor support to connect to Super Simple Chat. The bundled GIF app uses Klipy’s API directly from the Chat server. [Slack SDK Web API reference](https://docs.slack.dev/tools/node-slack-sdk/web-api/) · [GIF setup](https://supersimple.chat/docs/configure/#gif-search-with-klipy)
 
 From **Workspace settings → Apps → Add integration**, select **Slack-compatible message events** to receive signed message callbacks for a channel, or **Slack-compatible slash command** to register a command such as `/hello` with a public HTTPS endpoint. Choose workspace or channel scope. Type `/` in the message composer to find commands. Configure the generated signing secret in your app. Slack-style callbacks use `X-Slack-Signature` and `X-Slack-Request-Timestamp`. Commands support private replies and shared replies with `response_type: "in_channel"`. Configure `BARE_ORIGIN` to provide a `response_url` for delayed replies for up to 30 minutes. [Integration guide](https://supersimple.chat/docs/bots/) · [Slack request signing](https://docs.slack.dev/authentication/verifying-requests-from-slack/)
 
@@ -393,7 +393,7 @@ Public PWA assets use a content-derived URL under `/assets/pwa/` and a one-year 
 
 ## Build and test
 
-On Linux install a C17 compiler, CMake, GNU Make, Python 3, Node.js, npm, pkg-config, and development headers for SQLite, OpenSSL, json-c, libarchive, libcurl, libpng, and libjpeg. Super Simple Chat uses [bare 0.9.8](https://github.com/mattmezza/bare/tree/267b967e2d47db87bfa619eba5ffbf6098b8b74e). Clone it beside Super Simple Chat and check out that revision, or set `BARE_HOME`.
+On Linux install a C17 compiler, CMake, GNU Make, Python 3, Node.js, npm, pkg-config, and development headers for SQLite, OpenSSL, json-c, libarchive, libcurl, libpng, libjpeg, and Expat. Super Simple Chat uses [bare 0.9.8](https://github.com/mattmezza/bare/tree/267b967e2d47db87bfa619eba5ffbf6098b8b74e). Clone it beside Super Simple Chat and check out that revision, or set `BARE_HOME`.
 
 ```sh
 make -j4 test

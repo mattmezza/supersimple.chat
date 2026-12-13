@@ -28,6 +28,14 @@ Bots and webhooks need no proxy rule: their routes accept requests without an Or
 
 For a systemd install, edit `/etc/supersimplechat/supersimplechat.env`. Keep secrets readable only by the deployment and service identities. Restart the service and check `/health/ready`. For Docker, recreate the container with the updated environment and existing volume.
 
+## GIF search with Klipy
+
+The GIF app shows **Requires setup** until the server has a Klipy key. Klipy requires written approval for server-side API calls. Request approval for this integration and use a key with ads disabled. The Chat server sends search requests to Klipy. Shared GIFs load directly from Klipy’s media servers. [Klipy integration requirements](https://docs.klipy.com/integration-requirements) · [Klipy API terms](https://klipy.com/support/api-terms)
+
+1. Put the key in a private file readable by the Chat service account. For Docker, mount the file read-only and give UID 65532 read access.
+2. Set `SSC_KLIPY_API_KEY_FILE` to the file’s path in the Chat service environment and restart. If the deployment already injects secrets through environment variables, `SSC_KLIPY_API_KEY` also works.
+3. In **Apps**, install **GIFs** and enable it in a channel or across the workspace. The GIF picker opens from the web or Android composer.
+
 ## Attachment storage
 
 Choose a writable disk directory using `SSC_BLOB_DIR`, or use a private S3-compatible bucket for file uploads, voice and video messages, recordings, avatars, and workspace icons. Attachment URLs use random IDs. Every request requires a signed-in user with access to the conversation. Open older attachments from their messages or the **Files** screen to get their current links.

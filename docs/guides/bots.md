@@ -1,3 +1,17 @@
+## Install an app
+
+Open **Apps** in the workspace sidebar, or open **Apps in this channel** from the channel’s details. Choose an app to install or request. Workspace admins can review requests and choose whether members can install apps without approval. A channel app can act in channels where it is enabled.
+
+| App | What you can do |
+| --- | --- |
+| RSS Feeds | Subscribe a channel to a public RSS or Atom URL with `/feed subscribe https://example.com/feed.xml`. Use `/feed list` to see subscriptions. |
+| Channel Reminders | Enter `/remind here to Review the inbox in 30 minutes` or `/remind here to Check the queue every weekday at 09:00`. Use `/remind list` to see upcoming reminders. |
+| Polls | Enter `/poll "What day works?" "Monday" "Tuesday"`. Channel members vote using the numbered reactions. They can vote for more than one choice. |
+| GIFs | Open the GIF picker in the composer, search Klipy, and choose a GIF to send. Your server operator can [configure GIF search](/docs/configure/#gif-search-with-klipy). |
+| Incoming Webhooks | Enable it in a channel, then have an admin create a webhook URL for a service to post updates. Send JSON such as `{"text":"Build finished"}` to that URL. |
+
+RSS subscriptions and reminders can also be managed from the channel’s Apps page. Removing a channel’s app access stops its subscriptions and reminders and revokes webhook URLs created through the catalog.
+
 ## Create a bot and grant access
 
 Go to **Workspace settings → Apps → Manage bots**. Create a bot, copy its token, and explicitly grant access to each channel it needs. Tokens are independent of user sessions. Use the same screen to rotate or disable them.
