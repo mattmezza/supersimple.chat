@@ -143,7 +143,14 @@ internal fun nextWorkday(): ZonedDateTime {
 }
 
 @Composable
-internal fun ChatSchedulePicker(initial: Long, editing: Boolean, dismiss: () -> Unit, picked: (Long) -> Unit) {
+internal fun ChatSchedulePicker(
+    initial: Long,
+    editing: Boolean,
+    dismiss: () -> Unit,
+    picked: (Long) -> Unit,
+    title: String = if (editing) "Change send time" else "Schedule message",
+    description: String = "Your message will send even if you’re offline.",
+) {
     val context = LocalContext.current
     val zone = ZoneId.systemDefault()
     val initialTime = remember(initial) { Instant.ofEpochSecond(initial).atZone(zone) }
@@ -152,10 +159,10 @@ internal fun ChatSchedulePicker(initial: Long, editing: Boolean, dismiss: () -> 
     var error by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = dismiss,
-        title = { Text(if (editing) "Change send time" else "Schedule message") },
+        title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Your message will send even if you’re offline.")
+                Text(description)
                 TextButton(onClick = {
                     DatePickerDialog(
                         context,
