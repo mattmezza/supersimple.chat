@@ -198,6 +198,12 @@ workflows: try {
     owner.off('request',logRequest);
     assert.ok(!observed.some(url=>url.pathname===`/w/${ws}/changes` || url.searchParams.has('scheduled_for')),
         `Unexpected polling requests: ${observed.join(', ')}`);
+    const initialChannelUrl=owner.url();
+    await owner.locator('#activity-button').click();
+    const singleWorkspace=owner.locator('.activity-page').getByLabel('Workspace',{exact:true});
+    assert.equal(await singleWorkspace.inputValue(),String(ws));
+    assert.equal(await singleWorkspace.locator('option').count(),2);
+    await owner.goto(initialChannelUrl);
     const endpoint=`/w/${ws}/settings`;
     const invite=await json(owner,endpoint+'/invite',{email:'member@example.test',role:'member'});
     const guestInvite=await json(owner,endpoint+'/invite',{email:'guest@example.test',role:'guest',channel});
@@ -1468,9 +1474,6 @@ with sqlite3.connect(sys.argv[1]) as db:
     const viewport=owner.viewportSize();
     await owner.setViewportSize({width:1680,height:900});
     await owner.locator('#activity-button').click();
-    const singleWorkspace = owner.locator('.activity-page').getByLabel('Workspace', {exact:true});
-    assert.equal(await singleWorkspace.inputValue(), String(ws));
-    assert.equal(await singleWorkspace.locator('option').count(), 2);
     const activityBounds=await owner.locator('.activity-page').boundingBox();
     assert.equal(activityBounds.width,1050);
     for (const [label,selector] of [['Threads','.threads-page'],['Files','.files-page'],['Channels','.channels-directory'],['People','.people-directory']]) {
