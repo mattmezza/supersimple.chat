@@ -62,6 +62,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,15 +73,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import chat.supersimple.app.data.ChatApi
 import com.github.mattmezza.videocalls.android.CallStatus
@@ -151,7 +156,19 @@ fun CallOverlay(
     if (request != null && !view.minimized) {
         Dialog(onDismissRequest = { controller.minimize(true) },
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-            Surface(Modifier.fillMaxSize()) {
+            val surface = MaterialTheme.colorScheme.surface
+            val dialogView = LocalView.current
+            val window = (dialogView.parent as? DialogWindowProvider)?.window
+            SideEffect {
+                if (window != null) {
+                    val light = surface.luminance() > 0.5
+                    WindowCompat.getInsetsController(window, dialogView).apply {
+                        isAppearanceLightStatusBars = light
+                        isAppearanceLightNavigationBars = light
+                    }
+                }
+            }
+            Surface(Modifier.fillMaxSize(), color = surface) {
                 CallScreen(controller, view, request, onOpenThread)
             }
         }
