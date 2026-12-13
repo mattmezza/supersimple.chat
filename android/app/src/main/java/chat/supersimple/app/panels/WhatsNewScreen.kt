@@ -17,7 +17,6 @@ import androidx.compose.material.icons.outlined.CheckCircleOutline
 import androidx.compose.material.icons.outlined.Newspaper
 import androidx.compose.material.icons.outlined.TrendingUp
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -25,11 +24,7 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -37,33 +32,16 @@ import androidx.compose.ui.unit.dp
 import chat.supersimple.app.chat.ChatNavy
 import chat.supersimple.app.chat.ChatOnNavy
 import chat.supersimple.app.chat.ChatToolbar
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 @Composable
-internal fun WhatsNewScreen(title: String, onBack: () -> Unit) {
-    val assets = LocalContext.current.assets
-    val release by produceState<JSONObject?>(null, assets) {
-        value = withContext(Dispatchers.IO) {
-            runCatching { assets.open("release-notes.json").bufferedReader().use { JSONObject(it.readText()) } }
-                .getOrElse { JSONObject() }
-        }
-    }
-    val notes = release
+internal fun WhatsNewScreen(title: String, notes: JSONObject, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         ChatToolbar(onBack = onBack, title = {
             Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
         })
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            when {
-                notes == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                notes.length() == 0 -> Text(
-                    "No release notes yet.", Modifier.align(Alignment.Center).padding(16.dp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                else -> ReleaseNotes(notes)
-            }
+            ReleaseNotes(notes)
         }
         HorizontalDivider()
         Button(onClick = onBack, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {

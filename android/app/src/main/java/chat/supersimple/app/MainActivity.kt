@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,7 +59,10 @@ import chat.supersimple.app.data.localHost
 import chat.supersimple.app.data.serverUrl
 import chat.supersimple.app.panels.PanelScreen
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
     private val model: ChatViewModel by viewModels()
@@ -93,6 +97,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             val state by model.state.collectAsStateWithLifecycle()
             val api by model.api.collectAsStateWithLifecycle()
+            val releaseNotes by produceState<JSONObject?>(null) {
+                value = withContext(Dispatchers.IO) {
+                    runCatching { assets.open("release-notes.json").bufferedReader().use { JSONObject(it.readText()) } }
+                        .getOrNull()?.takeIf { it.length() > 0 }
+                }
+            }
             val pushStatus by UnifiedPushNotifications.status.collectAsStateWithLifecycle()
             val imageLoader = (application as ChatApplication).imageLoader(api.takeIf { state.signedIn })
             ChatTheme(state.theme, state.accent) {
@@ -117,7 +127,9 @@ class MainActivity : ComponentActivity() {
                                         Surface(Modifier.fillMaxSize()) {
                                             CompositionLocalProvider(LocalChatImageLoader provides imageLoader) {
                                                 if (panel == null || workspace == null || panel.panel == ChatPanel.SignOut) {
-                                                    ChatScreen(state.chat, minimizedCall) { action -> dispatch(api, state, action) }
+                                                    ChatScreen(state.chat, minimizedCall, hasReleaseNotes = releaseNotes != null) { action ->
+                                                        dispatch(api, state, action)
+                                                    }
                                                 }
                                                 if (panel != null && workspace != null) {
                                                     BackHandler { model.back() }
@@ -126,6 +138,7 @@ class MainActivity : ComponentActivity() {
                                                         workspace = workspace.id,
                                                         workspaceName = workspace.name,
                                                         workspaces = state.chat.workspaces,
+                                                        releaseNotes = releaseNotes,
                                                         api = api,
                                                         id = panel.id,
                                                         onBack = model::back,

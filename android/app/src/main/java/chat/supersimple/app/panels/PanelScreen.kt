@@ -76,6 +76,7 @@ internal fun PanelScreen(
     pushStatus: PushStatus = PushStatus.OFF,
     onChooseDistributor: () -> Unit = {},
     workspaces: List<ChatWorkspace> = emptyList(),
+    releaseNotes: JSONObject? = null,
 ) {
     var nestedScreens by rememberSaveable(panel, workspace) { mutableStateOf(arrayListOf<String>()) }
     var nestedIds by rememberSaveable(panel, workspace) { mutableStateOf(longArrayOf()) }
@@ -111,7 +112,7 @@ internal fun PanelScreen(
     val saved = rememberSaveableStateHolder()
     saved.SaveableStateProvider("$destination:${if (nested.isNotBlank()) nestedId else id}") {
         when (destination) {
-            ChatPanel.WhatsNew.name -> WhatsNewScreen(title, localBack)
+            ChatPanel.WhatsNew.name -> releaseNotes?.let { WhatsNewScreen(title, it, localBack) }
             "NewMessage", "NewChannel", "People", "Channels", "Groups", "GroupMembers",
             "Recent", "Activity", "Threads", "Saved", "Archived", "Files", "Scheduled" -> {
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {

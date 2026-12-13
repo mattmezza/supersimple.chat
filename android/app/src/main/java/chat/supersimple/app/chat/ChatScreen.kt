@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 fun ChatScreen(
     state: ChatUiState,
     minimizedCall: (@Composable () -> Unit)? = null,
+    hasReleaseNotes: Boolean = false,
     onAction: (ChatAction) -> Unit,
 ) {
     val action = rememberUpdatedState(onAction)
@@ -63,7 +64,7 @@ fun ChatScreen(
             Box(Modifier.fillMaxSize()) {
                 when (val destination = state.destination) {
                     ChatDestination.Home -> saved.SaveableStateProvider("home:$workspaceKey") {
-                        ChatHome(state, onAction)
+                        ChatHome(state, hasReleaseNotes, onAction)
                         minimizedCall?.invoke()
                     }
                     ChatDestination.Search -> saved.SaveableStateProvider("search:$workspaceKey") {

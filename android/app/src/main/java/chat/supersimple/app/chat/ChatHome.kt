@@ -67,7 +67,7 @@ import androidx.compose.ui.unit.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ChatHome(state: ChatUiState, onAction: (ChatAction) -> Unit) {
+internal fun ChatHome(state: ChatUiState, hasReleaseNotes: Boolean, onAction: (ChatAction) -> Unit) {
     var workspaceMenu by remember { mutableStateOf(false) }
     var profileMenu by remember { mutableStateOf(false) }
     var moreMenu by remember { mutableStateOf(false) }
@@ -144,7 +144,7 @@ internal fun ChatHome(state: ChatUiState, onAction: (ChatAction) -> Unit) {
                         listOf(
                             ChatPanel.Profile, ChatPanel.Status, ChatPanel.Preferences,
                             ChatPanel.Scheduled, ChatPanel.Archived, ChatPanel.WhatsNew, ChatPanel.Help,
-                        ).forEach { panel ->
+                        ).filter { hasReleaseNotes || it != ChatPanel.WhatsNew }.forEach { panel ->
                             DropdownMenuItem(
                                 text = { Text(panel.label) },
                                 onClick = {
