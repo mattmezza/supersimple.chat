@@ -7,7 +7,7 @@ plugins {
 
 android {
     namespace = "chat.supersimple.app"
-    compileSdk { version = release(37) }
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
 
     defaultConfig {
         applicationId = "chat.supersimple.app"
