@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Super Simple Chat</string>
+    <color name="app_icon_background">#14283E</color>
+</resources>
