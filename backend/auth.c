@@ -905,7 +905,7 @@ static bare_response *android_sso_page(bare_request *r, const char *title, const
         {.name="asset_build",.value={app_asset_build,strlen(app_asset_build)}},
         {.name="reload",.trusted_html=true},
     };
-    bare_response *response=render_page(r,"android-sso",fields,sizeof(fields)/sizeof(*fields));
+    bare_response *response=render_page(r,"android_sso",fields,sizeof(fields)/sizeof(*fields));
     bare_response_header(response,"Referrer-Policy",confirming ? "same-origin" : "no-referrer");
     return response;
 #else
