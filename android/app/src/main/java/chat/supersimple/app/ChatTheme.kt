@@ -6,6 +6,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 
 @Composable
 internal fun ChatTheme(theme: String, accent: String, content: @Composable () -> Unit) {
@@ -25,9 +26,10 @@ internal fun ChatTheme(theme: String, accent: String, content: @Composable () ->
         "slate" -> 0xFF475A82 to 0xFFA7B9E2
         else -> 0xFF185BB4 to 0xFF93C9FD
     }
+    val primary = Color(if (dark) colors.second else colors.first)
     val scheme = if (dark) darkColorScheme(
-        primary = Color(colors.second), onPrimary = Color(0xFF101F2C),
-        primaryContainer = Color(0xFF24425E), onPrimaryContainer = Color(0xFFC4E3FF),
+        primary = primary, onPrimary = Color(0xFF101F2C),
+        primaryContainer = lerp(Color(0xFF223B52), primary, 0.18f), onPrimaryContainer = Color(0xFFEBF4FB),
         secondary = Color(0xFFB1CBDF), onSecondary = Color(0xFF142737),
         secondaryContainer = Color(0xFF223B52), onSecondaryContainer = Color(0xFFEBF4FB),
         tertiary = Color(0xFF77CCA4), onTertiary = Color(0xFF123228),
@@ -36,10 +38,14 @@ internal fun ChatTheme(theme: String, accent: String, content: @Composable () ->
         surfaceVariant = Color(0xFF1A3043), onSurfaceVariant = Color(0xFFBDD2E2),
         surfaceContainerLowest = Color(0xFF0B1924), surfaceContainerLow = Color(0xFF142737),
         surfaceContainer = Color(0xFF1A3043), surfaceContainerHigh = Color(0xFF223B52),
+        surfaceContainerHighest = Color(0xFF2B4359),
+        surfaceBright = Color(0xFF30495F), surfaceDim = Color(0xFF101F2C), surfaceTint = primary,
+        inverseSurface = Color(0xFFEBF4FB), inverseOnSurface = Color(0xFF142D41), inversePrimary = Color(colors.first),
         outline = Color(0xFF7690A6), outlineVariant = Color(0xFF2B4359), error = Color(0xFFFF9CBC),
+        onError = Color(0xFF570D31), errorContainer = Color(0xFF641635), onErrorContainer = Color(0xFFFFD9E5),
     ) else lightColorScheme(
-        primary = Color(colors.first), onPrimary = Color.White,
-        primaryContainer = Color(0xFFE1EDF9), onPrimaryContainer = Color(0xFF194D89),
+        primary = primary, onPrimary = Color.White,
+        primaryContainer = lerp(Color.White, primary, 0.12f), onPrimaryContainer = Color(0xFF142D41),
         secondary = Color(0xFF405D75), onSecondary = Color.White,
         secondaryContainer = Color(0xFFE7F0F5), onSecondaryContainer = Color(0xFF142D41),
         tertiary = Color(0xFF236347), onTertiary = Color.White,
@@ -48,7 +54,11 @@ internal fun ChatTheme(theme: String, accent: String, content: @Composable () ->
         surfaceVariant = Color(0xFFF2F7FA), onSurfaceVariant = Color(0xFF405D75),
         surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF5F9FC),
         surfaceContainer = Color(0xFFF2F7FA), surfaceContainerHigh = Color(0xFFE7F0F5),
+        surfaceContainerHighest = Color(0xFFDCE8EE),
+        surfaceBright = Color.White, surfaceDim = Color(0xFFE1EBF2), surfaceTint = primary,
+        inverseSurface = Color(0xFF223B52), inverseOnSurface = Color(0xFFEBF4FB), inversePrimary = Color(colors.second),
         outline = Color(0xFF678093), outlineVariant = Color(0xFFDCE8EE), error = Color(0xFFB92D5A),
+        onError = Color.White, errorContainer = Color(0xFFFFDCE7), onErrorContainer = Color(0xFF671431),
     )
     MaterialTheme(colorScheme = scheme, content = content)
 }

@@ -495,6 +495,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
     fun notice(message: String) { editChat { it.copy(notice = message) } }
 
     private fun stop() {
+        app.clearAccountImages()
         calls.reset()
         nativeSignIn = null
         navigation?.cancel()
@@ -679,7 +680,9 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         val recent = if (workspace == id) screen.value.recentConversations else recentConversations(api, id)
         screen.update {
             it.copy(
-                theme = me.text("theme"), accent = me.text("accent"),
+                theme = me.text("theme"),
+                accent = me.text("accent").takeUnless { it == "workspace" || it.isBlank() }
+                    ?: owningWorkspace?.accent.orEmpty(),
                 callSound = me.text("call_sound", "orbit"),
                 recentConversations = recent,
                 incomingCalls = data.optJSONArray("incoming_calls")?.takeIf { me.flag("incoming_calls", true) },

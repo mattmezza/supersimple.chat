@@ -68,7 +68,7 @@ internal fun ChatApi.workspace(row: JSONObject, unread: Int): ChatWorkspace {
     val id = row.optLong("id")
     val version = row.optLong("icon_version")
     return ChatWorkspace(id, row.text("name"), if (version > 0L) url("/w/$id/icon?v=$version") else "",
-        unread, row.text("url_key"))
+        unread, row.text("url_key"), row.text("color"))
 }
 
 internal fun ChatApi.conversation(row: JSONObject, workspace: Long, sections: Map<Long, Long>, admin: Boolean): ChatConversation {

@@ -151,6 +151,7 @@ internal fun PanelScreen(
                 onNotificationsChange = onNotificationsChange,
                 pushStatus = pushStatus,
                 onChooseDistributor = onChooseDistributor,
+                onPreference = { select("Preferences/$it", 0) },
             )
         }
     }

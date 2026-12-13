@@ -1,8 +1,12 @@
 package chat.supersimple.app.panels
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,21 +14,27 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,9 +50,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
+import chat.supersimple.app.chat.ChatToolbar
 import chat.supersimple.app.data.ChatApi
 import chat.supersimple.app.data.PushStatus
 import chat.supersimple.app.data.objects as wireObjects
@@ -68,6 +81,7 @@ internal fun ManagementPanel(
     onNotificationsChange: (Boolean) -> Unit = {},
     pushStatus: PushStatus = PushStatus.OFF,
     onChooseDistributor: () -> Unit = {},
+    onPreference: (String) -> Unit,
 ) {
     if (panel == "SignOut") {
         ManageConfirmation("Sign out?", "Sign out of ${api.origin} on this device.", "Sign out", onBack, onSignOut)
@@ -80,13 +94,13 @@ internal fun ManagementPanel(
     val base = if (workspace > 0) "/w/$workspace" else ""
     var data by remember(api, workspace, panel, id) { mutableStateOf<JSONObject?>(null) }
     var loadError by remember(api, workspace, panel, id) { mutableStateOf<String?>(null) }
+    val preference = preferenceSections.firstOrNull { panel == "Preferences/${it.key}" }
     val path = when (panel) {
         "Profile" -> if (id > 0) "$base/profiles/$id?data=1" else "$base/preferences/profile?data=1"
         "Status" -> "$base/preferences/status?data=1"
-        "Preferences" -> "$base/preferences/appearance?data=1"
         "WorkspaceSettings" -> "$base/insights/settings?data=1&tab=general"
         "ChannelDetails" -> "$base/c/$id/details/details?data=1"
-        else -> null
+        else -> preference?.let { "$base/preferences/${it.key}?data=1" }
     }
     LaunchedEffect(api, path, revision) {
         if (path == null) return@LaunchedEffect
@@ -102,15 +116,14 @@ internal fun ManagementPanel(
     val title = when (panel) {
         "WorkspaceSettings" -> "Workspace settings"
         "ChannelDetails" -> "Conversation details"
-        else -> panel
+        else -> preference?.title ?: panel
     }
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 5.dp, horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
-            Text(title, style = MaterialTheme.typography.titleLarge)
-        }
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+    Column(Modifier.fillMaxSize().safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+        ChatToolbar(onBack = onBack, title = {
+            Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        })
+        Column(Modifier.weight(1f).widthIn(max = 640.dp).fillMaxWidth()
+            .verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             actions.notice?.let { Text(it, color = if (actions.failed) MaterialTheme.colorScheme.error
                 else MaterialTheme.colorScheme.primary) }
@@ -127,22 +140,18 @@ internal fun ManagementPanel(
                 when (panel) {
                     "Profile" -> ProfileManagement(requireNotNull(content), id, base, api, actions, onOpenConversation)
                     "Status" -> StatusManagement(requireNotNull(content).optJSONObject("account") ?: JSONObject(), base, api, actions)
-                    "Preferences" -> PreferencesManagement(requireNotNull(content), base, api, actions, notificationsEnabled,
-                        onNotificationsChange, pushStatus, onChooseDistributor, onChangeServer)
+                    "Preferences" -> PreferencesOverview(api.origin, onPreference, onChangeServer)
                     "WorkspaceSettings" -> WorkspaceManagement(requireNotNull(content), workspaceName, base, api, actions)
-                    "ChannelDetails" -> ChannelManagement(requireNotNull(content), id, base, api, actions, onOpenConversation,
+                    "ChannelDetails" -> ChannelManagement(requireNotNull(content), workspace, id, base, api, actions, onOpenConversation,
                         onOpenMessage, onOpenThread, onBack)
                     "Help" -> {
                         ManageCard("Super Simple Chat") {
-                            Text("Use the app to read and send messages, join calls, and get notifications from your workspace.")
-                            TextButton(onClick = { actions.browse(context, api.url("/")) }) { Text("Open web app") }
-                            TextButton(onClick = onChangeServer) { Text("Change server") }
+                            ManageLink("Open web app") { actions.browse(context, api.url("/")) }
                         }
-                        ManageCard("Notifications") {
-                            AndroidNotificationSettings(notificationsEnabled, onNotificationsChange, pushStatus, onChooseDistributor)
-                            Text("Android can manage sound and delivery in the system settings for this app.",
-                                style = MaterialTheme.typography.bodySmall)
-                        }
+                    }
+                    else -> preference?.let {
+                        PreferenceSettings(it, requireNotNull(content), base, api, actions, notificationsEnabled,
+                            onNotificationsChange, pushStatus, onChooseDistributor)
                     }
                 }
             }
@@ -157,7 +166,13 @@ internal fun AndroidNotificationSettings(
     status: PushStatus,
     onChooseDistributor: () -> Unit,
 ) {
+    val context = LocalContext.current
     ManageSwitch("Android notifications", enabled, onChange)
+    ManageLink("Android notification settings") {
+        context.startActivity(
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        )
+    }
     if (!enabled) return
     val description = when (status) {
         PushStatus.OFF -> null
@@ -211,9 +226,14 @@ internal class ManageActions(private val scope: CoroutineScope, private val relo
 
 @Composable
 internal fun ManageCard(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+    val colors = MaterialTheme.colorScheme
+    OutlinedCard(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.outlinedCardColors(containerColor = colors.surfaceContainerLow, contentColor = colors.onSurface),
+        border = BorderStroke(1.dp, colors.outlineVariant),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (title.isNotBlank()) Text(title, style = MaterialTheme.typography.titleMedium)
             content()
         }
     }
@@ -229,25 +249,46 @@ internal fun ManageField(label: String, value: String, update: (String) -> Unit,
 
 @Composable
 internal fun ManageSwitch(label: String, value: Boolean, update: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value, role = Role.Switch, onValueChange = update),
+        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f).padding(end = 12.dp))
-        Switch(value, update)
+        Switch(value, onCheckedChange = null)
     }
 }
 
 @Composable
 internal fun ManageChoice(label: String, value: String, options: List<Pair<String, String>>, select: (String) -> Unit) {
     var opened by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f).padding(end = 8.dp))
-        Box {
-            TextButton(onClick = { opened = true }) { Text(options.firstOrNull { it.first == value }?.second ?: value) }
-            DropdownMenu(expanded = opened, onDismissRequest = { opened = false }) {
-                options.forEach { (key, text) ->
-                    DropdownMenuItem(text = { Text(text) }, onClick = { opened = false; select(key) })
-                }
+    Box(Modifier.fillMaxWidth()) {
+        ManageRow(label, options.firstOrNull { it.first == value }?.second ?: value,
+            expanded = true, onClick = { opened = true })
+        DropdownMenu(expanded = opened, onDismissRequest = { opened = false }) {
+            options.forEach { (key, text) ->
+                DropdownMenuItem(text = { Text(text) }, onClick = { opened = false; select(key) })
             }
         }
+    }
+}
+
+@Composable
+internal fun ManageLink(label: String, detail: String = "", onClick: () -> Unit) =
+    ManageRow(label, detail, expanded = false, onClick = onClick)
+
+@Composable
+private fun ManageRow(label: String, detail: String, expanded: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onClick)
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+            if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Icon(if (expanded) Icons.Outlined.ExpandMore else Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+            null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

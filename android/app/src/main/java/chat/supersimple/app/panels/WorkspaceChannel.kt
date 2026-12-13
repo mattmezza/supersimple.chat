@@ -24,16 +24,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
+import chat.supersimple.app.chat.ChatAvatar
+import chat.supersimple.app.chat.ChatConversationIcon
+import chat.supersimple.app.chat.ChatWorkspaceIcon
 import chat.supersimple.app.data.ChatApi
+import chat.supersimple.app.data.ChatApiException
+import chat.supersimple.app.data.conversation
 import chat.supersimple.app.data.flag
 import chat.supersimple.app.data.obj as fields
 import chat.supersimple.app.data.text
 import chat.supersimple.app.data.objects as wireObjects
+import chat.supersimple.app.data.person
+import chat.supersimple.app.data.workspace
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -68,17 +76,25 @@ internal fun WorkspaceManagement(data: JSONObject, workspaceName: String, base: 
         }
     }
     ManageCard("Workspace appearance") {
-        ManageField("Workspace name", name, { name = it }, 80)
-        ManageChoice("Accent color", color, palettes) { color = it }
-        Button(enabled = !actions.busy && name.isNotBlank(), onClick = {
-            actions.run("Workspace appearance updated") { api.post("$base/settings/appearance", fields("name" to name.trim(), "color" to color)) }
-        }) { Text("Save appearance") }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            ChatWorkspaceIcon(api.workspace(workspace, 0), 50.dp)
+            Column {
+                Text(workspace.text("name", workspaceName), style = MaterialTheme.typography.titleMedium)
+                Text("Workspace icon", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         FlowRow {
             TextButton(enabled = !actions.busy, onClick = { icon.launch("image/*") }) { Text("Change icon") }
             if (workspace.optLong("icon_version") > 0) TextButton(enabled = !actions.busy, onClick = {
                 actions.run("Workspace icon removed") { api.post("$base/settings/icon-remove") }
             }) { Text("Remove icon") }
         }
+        ManageField("Workspace name", name, { name = it }, 80)
+        ManageChoice("Accent color", color, palettes) { color = it }
+        Button(enabled = !actions.busy && name.isNotBlank(), onClick = {
+            actions.run("Workspace appearance updated") { api.post("$base/settings/appearance", fields("name" to name.trim(), "color" to color)) }
+        }) { Text("Save appearance") }
     }
     ManageCard("Invite a teammate") {
         ManageField("Email address", inviteEmail, { inviteEmail = it }, 254, keyboard = KeyboardType.Email)
@@ -110,7 +126,7 @@ internal fun WorkspaceManagement(data: JSONObject, workspaceName: String, base: 
     ManageCard("More workspace settings on the web") {
         listOf("members" to "Members and roles", "invitations" to "Pending invitations", "signup" to "Signup links",
             "apps" to "Integrations", "data" to "Data management", "audit" to "Audit log").forEach { (tab, title) ->
-            TextButton(onClick = { actions.browse(context, api.url(web + tab)) }) { Text(title) }
+            ManageLink(title) { actions.browse(context, api.url(web + tab)) }
         }
         Text(api.origin, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     }
@@ -122,6 +138,7 @@ private data class ChannelConfirmation(val title: String, val detail: String, va
 @Composable
 internal fun ChannelManagement(
     data: JSONObject,
+    workspace: Long,
     id: Long,
     base: String,
     api: ChatApi,
@@ -149,20 +166,39 @@ internal fun ChannelManagement(
     var newName by remember(channel) { mutableStateOf(title) }
     var topic by remember(channel) { mutableStateOf(channel.text("topic")) }
     var posting by remember(channel) { mutableStateOf(channel.text("posting", "everyone")) }
+    var muted by remember(api, id) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(api, id, joined, archived) {
+        if (!joined || archived) return@LaunchedEffect
+        try {
+            muted = api.get("$path/notification").optBoolean("muted")
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: ChatApiException) {
+            // Conversation notification settings may be unavailable on older servers.
+        } catch (_: java.io.IOException) {
+            // This control requires a connection to load the current value.
+        }
+    }
     fun change(action: String, message: String, leave: Boolean = false, values: JSONObject = JSONObject()) {
         actions.run(message, refresh = !leave) {
             api.post("$path/details/$action", values)
             if (leave) onBack()
         }
     }
-    ManageCard(if (dm) title else "#$title") {
-        Text(when {
-            dm && channel.flag("group_dm") -> "Group message"
-            dm -> "Direct message"
-            archived -> "Archived channel"
-            privateChannel -> "Private channel"
-            else -> "Public channel"
-        }, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    ManageCard("") {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            ChatConversationIcon(api.conversation(channel, workspace, emptyMap(), canAdmin), 48.dp)
+            Column(Modifier.weight(1f)) {
+                Text(if (dm) title else "#$title", style = MaterialTheme.typography.titleLarge)
+                Text(when {
+                    dm && channel.flag("group_dm") -> "Group message"
+                    dm -> "Direct message"
+                    archived -> "Archived channel"
+                    privateChannel -> "Private channel"
+                    else -> "Public channel"
+                }, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
         channel.text("topic").takeIf { it.isNotBlank() }?.let { Text(it) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (joined || dm || archived) TextButton(onClick = { onOpenConversation(id) }) { Text("Open conversation") }
@@ -172,11 +208,28 @@ internal fun ChannelManagement(
             }
         }
     }
+    if (joined && !archived) muted?.let { value ->
+        ManageCard("Notifications") {
+            ManageSwitch("Mute conversation", value) { enabled ->
+                actions.run(message = null, refresh = false) {
+                    api.post("$path/notification", fields("muted" to enabled))
+                    muted = enabled
+                }
+            }
+        }
+    }
     ManageCard("Members · ${data.optLong("member_count")}") {
         data.values("members").forEach { person ->
             val personName = person.text("display_name").ifBlank { person.text("name", "Member") }
             val role = if (person.flag("manager")) "Manager" else if (person.text("role") == "guest") "Guest" else null
-            Text(listOfNotNull(personName, role).joinToString(" · "))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                ChatAvatar(api.person(person, workspace), 32.dp, showPresence = true)
+                Column {
+                    Text(personName)
+                    if (role != null) Text(role, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
         if (data.optLong("member_count") > data.values("members").size || manage) {
             FlowRow {

@@ -25,18 +25,20 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
 import java.text.DateFormat
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -48,7 +50,7 @@ internal val ChatOnNavy = Color(0xFFF1F6FC)
 @Composable
 internal fun ChatToolbar(
     onBack: (() -> Unit)? = null,
-    dark: Boolean = false,
+    dark: Boolean = true,
     title: @Composable RowScope.() -> Unit,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
@@ -112,7 +114,7 @@ internal fun ChatAvatar(person: ChatPerson, size: Dp = 36.dp, showPresence: Bool
                 maxLines = 1,
             )
             if (person.avatarUrl.isNotBlank()) {
-                AsyncImage(person.avatarUrl, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+                ChatPhoto(person.avatarUrl, Modifier.matchParentSize())
             }
         }
         if (showPresence && person.presence.isNotBlank()) {
@@ -160,19 +162,22 @@ internal fun ChatConversationIcon(conversation: ChatConversation, size: Dp = 36.
 internal fun ChatWorkspaceIcon(workspace: ChatWorkspace, size: Dp = 34.dp) {
     val looksLikeImage = workspace.icon.startsWith("/") || workspace.icon.startsWith("http") ||
         workspace.icon.startsWith("data:image/")
+    var failed by remember(workspace.icon) { mutableStateOf(false) }
     Box(
         Modifier.size(size).clip(RoundedCornerShape(9.dp)).background(ChatNavy.copy(red = 0.19f, green = 0.28f, blue = 0.39f)),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            workspace.icon.takeIf { it.isNotBlank() && !looksLikeImage } ?: initials(workspace.name),
-            color = ChatOnNavy,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-        )
         if (looksLikeImage) {
-            AsyncImage(workspace.icon, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+            ChatPhoto(workspace.icon, Modifier.matchParentSize()) { failed = true }
+        }
+        if (!looksLikeImage || failed) {
+            Text(
+                workspace.icon.takeIf { it.isNotBlank() && !looksLikeImage } ?: initials(workspace.name),
+                color = ChatOnNavy,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
         }
     }
 }

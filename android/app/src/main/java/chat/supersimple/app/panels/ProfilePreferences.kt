@@ -24,7 +24,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
@@ -33,7 +32,7 @@ import chat.supersimple.app.data.PushStatus
 import chat.supersimple.app.data.flag
 import chat.supersimple.app.data.obj as fields
 import chat.supersimple.app.data.text
-import coil3.compose.AsyncImage
+import chat.supersimple.app.chat.ChatPhoto
 import org.json.JSONObject
 import java.time.Instant
 import java.time.ZoneId
@@ -64,8 +63,7 @@ internal fun ProfileManagement(
             Box(Modifier.size(62.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center) {
                 Text(account.text("initials", "?").ifBlank { "?" }, style = MaterialTheme.typography.headlineSmall)
-                if (photoVersion > 0) AsyncImage(api.url("$base/avatars/$user?v=$photoVersion"), null,
-                    Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+                if (photoVersion > 0) ChatPhoto(api.url("$base/avatars/$user?v=$photoVersion"), Modifier.matchParentSize())
             }
             Column {
                 if (id <= 0 || name != account.text("name")) Text(account.text("name").ifBlank { name })
@@ -173,8 +171,33 @@ internal fun StatusManagement(account: JSONObject, base: String, api: ChatApi, a
     }
 }
 
+internal data class PreferenceSection(val key: String, val title: String, val detail: String)
+
+internal val preferenceSections = listOf(
+    PreferenceSection("appearance", "Appearance", "Color scheme and accent"),
+    PreferenceSection("notifications", "Notifications", "Alerts, previews, and email digest"),
+    PreferenceSection("calls", "Audio and video", "Ringing and call defaults"),
+    PreferenceSection("messages", "Messages", "Avatars, previews, and text size"),
+    PreferenceSection("reading", "Mark as read", "When conversations are marked read"),
+    PreferenceSection("home", "Home", "Which conversations appear on Home"),
+    PreferenceSection("region", "Language and region", "Time zone and clock format"),
+)
+
 @Composable
-internal fun PreferencesManagement(
+internal fun PreferencesOverview(origin: String, select: (String) -> Unit, changeServer: () -> Unit) {
+    ManageCard("") {
+        preferenceSections.forEach { section ->
+            ManageLink(section.title, section.detail) { select(section.key) }
+        }
+    }
+    ManageCard("Connection") {
+        ManageLink("Change server", origin, changeServer)
+    }
+}
+
+@Composable
+internal fun PreferenceSettings(
+    section: PreferenceSection,
     data: JSONObject,
     base: String,
     api: ChatApi,
@@ -183,12 +206,9 @@ internal fun PreferencesManagement(
     onNotificationsChange: (Boolean) -> Unit,
     pushStatus: PushStatus,
     onChooseDistributor: () -> Unit,
-    onChangeServer: () -> Unit,
 ) {
     val account = data.optJSONObject("account") ?: JSONObject()
-    val screens = listOf("appearance" to "Appearance", "notifications" to "Notifications", "calls" to "Audio and video",
-        "messages" to "Messages", "reading" to "Reading", "home" to "Home", "region" to "Language and region")
-    var screen by remember { mutableStateOf("appearance") }
+    val screen = section.key
     val draft = remember(account, screen) { mutableStateMapOf<String, Any>() }
     fun string(key: String, fallback: String) = (draft[key] as? String) ?: account.text(key, fallback)
     fun boolean(key: String, fallback: Boolean) = (draft[key] as? Boolean) ?: account.flag(key, fallback)
@@ -233,25 +253,31 @@ internal fun PreferencesManagement(
             }
         }
     }
-    ManageChoice("Preferences", screen, screens) { screen = it }
-    ManageCard(screens.first { it.first == screen }.second) {
+    if (screen == "notifications") {
+        ManageCard("On this device") {
+            AndroidNotificationSettings(notificationsEnabled, onNotificationsChange, pushStatus, onChooseDistributor)
+        }
+        ManageCard("In this workspace") {
+            choice("notify", "Notify me about", "mentions", listOf("mentions" to "DMs, mentions, and followed threads",
+                "all" to "All messages", "nothing" to "Nothing"))
+            toggle("push", "Allow notification delivery", true)
+            toggle("show_preview", "Include message previews", false)
+            if (account.optLong("paused_until") > Instant.now().epochSecond) TextButton(enabled = !actions.busy, onClick = {
+                actions.run("Notifications resumed") { api.post("$base/account/snooze", fields("until" to 0)) }
+            }) { Text("Resume notifications") }
+        }
+        ManageCard("Email digest") {
+            toggle("email_digest", "Send a daily email digest", true)
+            if (boolean("email_digest", true)) {
+                field("digest_time", "Delivery time (HH:mm)", "09:00", 5)
+                field("digest_timezone", "Time zone", ZoneId.systemDefault().id, 64)
+            }
+        }
+    } else ManageCard("") {
         when (screen) {
             "appearance" -> {
                 choice("theme", "Color scheme", "system", listOf("device" to "Default", "system" to "System", "light" to "Light", "dark" to "Dark"))
                 choice("accent", "Accent color", "workspace", listOf("workspace" to "Workspace default") + palettes)
-            }
-            "notifications" -> {
-                AndroidNotificationSettings(notificationsEnabled, onNotificationsChange, pushStatus, onChooseDistributor)
-                choice("notify", "Notify me about", "mentions", listOf("mentions" to "DMs, mentions, and followed threads",
-                    "all" to "All messages", "nothing" to "Nothing"))
-                toggle("push", "Allow notification delivery", true)
-                toggle("show_preview", "Include message previews", false)
-                toggle("email_digest", "Send a daily email digest", true)
-                field("digest_time", "Digest delivery time (HH:mm)", "09:00", 5)
-                field("digest_timezone", "Digest time zone", ZoneId.systemDefault().id, 64)
-                if (account.optLong("paused_until") > Instant.now().epochSecond) TextButton(enabled = !actions.busy, onClick = {
-                    actions.run("Notifications resumed") { api.post("$base/account/snooze", fields("until" to 0)) }
-                }) { Text("Resume notifications") }
             }
             "calls" -> {
                 toggle("incoming_calls", "Allow incoming calls", true)
@@ -281,12 +307,8 @@ internal fun PreferencesManagement(
                 choice("clock", "Time format", "locale", listOf("locale" to "System default", "12" to "12-hour", "24" to "24-hour"))
             }
         }
-        Button(enabled = !actions.busy, onClick = {
-            actions.run("Preferences saved") { api.post("$base/account/$screen", networkFields()) }
-        }) { Text("Save preferences") }
     }
-    ManageCard("Server") {
-        Text(api.origin)
-        TextButton(onClick = onChangeServer) { Text("Change server") }
-    }
+    Button(enabled = !actions.busy && draft.isNotEmpty(), onClick = {
+        actions.run("Preferences saved") { api.post("$base/account/$screen", networkFields()) }
+    }) { Text("Save preferences") }
 }

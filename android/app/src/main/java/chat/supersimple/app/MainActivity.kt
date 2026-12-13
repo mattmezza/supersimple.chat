@@ -14,13 +14,20 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
@@ -38,7 +45,10 @@ import chat.supersimple.app.call.IncomingCallOverlay
 import chat.supersimple.app.call.RETURN_TO_CALL
 import chat.supersimple.app.chat.ChatAction
 import chat.supersimple.app.chat.ChatAttachment
+import chat.supersimple.app.chat.ChatNavy
+import chat.supersimple.app.chat.ChatPanel
 import chat.supersimple.app.chat.ChatScreen
+import chat.supersimple.app.chat.LocalChatImageLoader
 import chat.supersimple.app.data.ActivityNotifications
 import chat.supersimple.app.data.ChatApi
 import chat.supersimple.app.data.UnifiedPushNotifications
@@ -82,11 +92,12 @@ class MainActivity : ComponentActivity() {
             val state by model.state.collectAsStateWithLifecycle()
             val api by model.api.collectAsStateWithLifecycle()
             val pushStatus by UnifiedPushNotifications.status.collectAsStateWithLifecycle()
+            val imageLoader = (application as ChatApplication).imageLoader(api.takeIf { state.signedIn })
             ChatTheme(state.theme, state.accent) {
                 val light = MaterialTheme.colorScheme.background.luminance() > 0.5
                 SideEffect {
                     WindowCompat.getInsetsController(window, window.decorView).apply {
-                        isAppearanceLightStatusBars = light
+                        isAppearanceLightStatusBars = light && !state.signedIn
                         isAppearanceLightNavigationBars = light
                     }
                 }
@@ -96,31 +107,45 @@ class MainActivity : ComponentActivity() {
                             state.signedIn -> {
                                 val panel = state.panel
                                 val workspace = state.chat.workspace
-                                if (panel != null && workspace != null) {
-                                    BackHandler { model.back() }
-                                    PanelScreen(
-                                        panel = panel.panel.name,
-                                        workspace = workspace.id,
-                                        workspaceName = workspace.name,
-                                        api = api,
-                                        id = panel.id,
-                                        onBack = model::back,
-                                        onOpenConversation = { model.navigateTo(workspace.id, it) },
-                                        onOpenMessage = { channel, message -> model.navigateTo(workspace.id, channel, message = message) },
-                                        onOpenThread = { channel, thread, message -> model.navigateTo(workspace.id, channel, thread, message) },
-                                        onOpenWorkspaceMessage = model::navigateTo,
-                                        recentConversationIds = state.recentConversations,
-                                        onSignOut = model::signOut,
-                                        onChangeServer = { model.chooseServer(true) },
-                                        notificationsEnabled = state.notifications && ActivityNotifications.allowed(this@MainActivity),
-                                        onNotificationsChange = ::setNotifications,
-                                        pushStatus = pushStatus,
-                                        onChooseDistributor = {
-                                            UnifiedPushNotifications.pick(this@MainActivity, api, state.chat.me?.id ?: 0)
-                                        },
-                                    )
-                                } else {
-                                    ChatScreen(state.chat) { action -> dispatch(api, state, action) }
+                                Box(Modifier.fillMaxSize().background(ChatNavy)
+                                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))) {
+                                    Surface(Modifier.fillMaxSize()) {
+                                        CompositionLocalProvider(LocalChatImageLoader provides imageLoader) {
+                                            if (panel == null || workspace == null || panel.panel == ChatPanel.SignOut) {
+                                                ChatScreen(state.chat) { action -> dispatch(api, state, action) }
+                                            }
+                                            if (panel != null && workspace != null) {
+                                                BackHandler { model.back() }
+                                                PanelScreen(
+                                                    panel = panel.panel.name,
+                                                    workspace = workspace.id,
+                                                    workspaceName = workspace.name,
+                                                    api = api,
+                                                    id = panel.id,
+                                                    onBack = model::back,
+                                                    onOpenConversation = { model.navigateTo(workspace.id, it) },
+                                                    onOpenMessage = { channel, message ->
+                                                        model.navigateTo(workspace.id, channel, message = message)
+                                                    },
+                                                    onOpenThread = { channel, thread, message ->
+                                                        model.navigateTo(workspace.id, channel, thread, message)
+                                                    },
+                                                    onOpenWorkspaceMessage = model::navigateTo,
+                                                    recentConversationIds = state.recentConversations,
+                                                    onSignOut = model::signOut,
+                                                    onChangeServer = { model.chooseServer(true) },
+                                                    notificationsEnabled = state.notifications &&
+                                                        ActivityNotifications.allowed(this@MainActivity),
+                                                    onNotificationsChange = ::setNotifications,
+                                                    pushStatus = pushStatus,
+                                                    onChooseDistributor = {
+                                                        UnifiedPushNotifications.pick(this@MainActivity, api,
+                                                            state.chat.me?.id ?: 0)
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                                 if (workspace != null) {
                                     IncomingCallOverlay(model.calls, api, workspace.id, state.incomingCalls,

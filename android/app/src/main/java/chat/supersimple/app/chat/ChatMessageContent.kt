@@ -209,7 +209,7 @@ internal fun ChatLinkCard(link: ChatLinkPreview) {
         horizontalArrangement = Arrangement.spacedBy(9.dp),
     ) {
         if (link.iconUrl.isNotBlank()) {
-            AsyncImage(link.iconUrl, null, modifier = Modifier.size(22.dp))
+            AsyncImage(link.iconUrl, null, imageLoader = chatImageLoader(), modifier = Modifier.size(22.dp))
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (link.host.isNotBlank()) {
@@ -248,6 +248,7 @@ internal fun ChatAttachmentCard(
             AsyncImage(
                 model = attachment.thumbnailUrl.ifBlank { attachment.url },
                 contentDescription = "Preview ${attachment.name}",
+                imageLoader = chatImageLoader(),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 84.dp, max = 230.dp)
                     .background(colors.surfaceContainer).clickable(onClick = onPreview),
                 contentScale = ContentScale.Fit,
@@ -307,8 +308,9 @@ internal fun ChatImagePreview(attachment: ChatAttachment, dismiss: () -> Unit, d
                 }
                 Box(Modifier.fillMaxWidth().weight(1f).transformable(transform)) {
                     AsyncImage(
-                        attachment.url,
-                        attachment.name,
+                        model = attachment.url,
+                        contentDescription = attachment.name,
+                        imageLoader = chatImageLoader(),
                         modifier = Modifier.fillMaxSize().graphicsLayer {
                             scaleX = scale
                             scaleY = scale

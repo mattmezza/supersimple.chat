@@ -38,6 +38,7 @@ data class ChatWorkspace(
     val icon: String = "",
     val unread: Int = 0,
     val urlKey: String = "",
+    val accent: String = "",
 )
 data class ChatSection(val id: Long, val name: String)
 
