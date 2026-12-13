@@ -567,6 +567,15 @@ workflows: try {
         assert.equal(await invitePopup.count(),0);
         await ownerCall.getByRole('button',{name:'End for everyone',exact:true}).click();
         await teammatePopup.waitFor({state:'detached',...timeout});
+        await json(member,`/w/${ws}/account/calls`,{incoming_calls:true});
+        await json(member,`/w/${ws}/c/${group}/notification`,{muted:true});
+        await start(owner,'voice');
+        await teammatePopup.getByRole('heading',{name:'Browser Owner'}).waitFor(timeout);
+        assert.equal((await json(member,`/w/${ws}/state`)).incoming_calls.length,0);
+        assert.equal((await json(teammate,`/w/${ws}/state`)).incoming_calls.length,1);
+        await ownerCall.getByRole('button',{name:'End for everyone',exact:true}).click();
+        await teammatePopup.waitFor({state:'detached',...timeout});
+        await json(member,`/w/${ws}/c/${group}/notification`,{muted:false});
         console.log('Videocalls authorization, three-person video, minimized call, chat history, space controls, annotation, recording policy, removal, and one-to-one audio passed');
         assert.deepEqual(errors, []);
         break workflows;

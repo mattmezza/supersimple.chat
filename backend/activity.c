@@ -331,22 +331,22 @@ static const char *const activity_join =
     "LEFT JOIN user_preferences p ON p.workspace_id=c.workspace_id AND p.user_id=a.user_id "
     "WHERE a.user_id=?1 AND " CHAT_CHANNEL_READER("c","cm","m.role");
 
-static Json *read_activity(sqlite3 *db, Id user, Id workspace, Id before, Id after, bool unread, Id limit, Id push_at)
+static Json *read_activity(sqlite3 *db, Id user, Id workspace, Id before, Id after, bool unread, Id limit, Id push_at, bool native)
 {
     Buffer sqlbuf={0};
     buf(&sqlbuf,"SELECT a.id,a.message_id,a.reason,a.created,a.read_at,c.workspace_id,c.id channel_id,"
         "coalesce(msg.thread_id,0) thread_id,coalesce(msg.original_author,"
             CHAT_SCOPED_NAME("u","author_profile","p.show_display") ",'Super Simple Chat') author,"
-        "CASE WHEN c.kind='dm' THEN 'Direct message' ELSE '#'||c.name END conversation,"
+        "CASE WHEN ?8 AND (%s) THEN 'Group message' WHEN c.kind='dm' THEN 'Direct message' ELSE '#'||c.name END conversation,"
         "(SELECT name FROM workspaces WHERE id=c.workspace_id) workspace,"
         "(SELECT url_key FROM workspaces WHERE id=c.workspace_id) workspace_key,c.kind,c.name slug,"
         "substr(msg.body,1,240) preview,u.id avatar_user,coalesce(author_profile.avatar_version,u.avatar_version) avatar_version,author_profile.workspace_id profile_ws,u.color,coalesce(author_profile.initials,u.initials) initials,m.role viewer_role,"
         "coalesce(p.show_display,0) show_display,coalesce(p.show_preview,0) show_preview "
         "%s AND a.id<?2 AND a.id>?3 AND (?4=0 OR a.read_at IS NULL) AND (?6=0 OR c.workspace_id=?6) "
-        "AND (?7=0 OR (" CHAT_PUSH_ACTIVITY_ALLOWED("?7") ")) ORDER BY a.id DESC LIMIT ?5",
-        activity_join);
+        "AND (?7=0 OR (" CHAT_PUSH_ACTIVITY_ALLOWED("?7") " AND (?8 OR a.created<=?7-15))) ORDER BY a.id DESC LIMIT ?5",
+        CHAT_GROUP_DM("c"), activity_join);
     Json *result=sqlbuf.failed ? json_object_new_array() :
-        rows(db,sqlbuf.data,"iiiiiii",user,before>0 ? before : 9223372036854775807LL,after,(Id)unread,limit,workspace,push_at);
+        rows(db,sqlbuf.data,"iiiiiiii",user,before>0 ? before : 9223372036854775807LL,after,(Id)unread,limit,workspace,push_at,(Id)native);
     clear(&sqlbuf);
     Actor actor={.id=user};
     Context c={.db=db,.actor=&actor};
@@ -363,12 +363,12 @@ static Json *read_activity(sqlite3 *db, Id user, Id workspace, Id before, Id aft
 
 Json *activity_rows(sqlite3 *db, Id user, Id workspace, Id before, Id after, bool unread, Id limit)
 {
-    return read_activity(db,user,workspace,before,after,unread,limit,0);
+    return read_activity(db,user,workspace,before,after,unread,limit,0,false);
 }
 
-Json *push_activity_rows(sqlite3 *db, Id user, Id after, Id now)
+Json *push_activity_rows(sqlite3 *db, Id user, Id after, Id now, bool native)
 {
-    return read_activity(db,user,0,0,after,true,101,now);
+    return read_activity(db,user,0,0,after,true,101,now,native);
 }
 
 Id activity_count(sqlite3 *db, Id user)
@@ -406,6 +406,7 @@ Id activity_sound(sqlite3 *db, Id user, char sound[17])
     Buffer b={0};
     buf(&b,"SELECT a.id,p.message_sound %s AND p.message_sound<>'off' AND p.notify<>'nothing' "
         "AND (a.reason>1 OR p.notify='all') AND p.paused_until<=unixepoch() AND c.archived IS NULL "
+        "AND " CHAT_CHANNEL_NOT_MUTED("c","a.user_id")
         "AND (coalesce(recipient.status_snooze,recipient_user.status_snooze,0)=0 OR "
         "coalesce(CASE WHEN recipient.status_text IS NULL THEN recipient_user.status_until ELSE recipient.status_until END,0)<=unixepoch()) "
         "AND msg.user_id IS NOT a.user_id AND msg.system_event='' AND msg.deleted_at IS NULL "
@@ -540,6 +541,59 @@ bare_response *activity_write(bare_request *r)
     saved=saved && context_commit(&c);
     context_close(&c);
     return saved ? ok(r) : problem(r,503,"Activity could not be updated.");
+}
+
+bare_response *native_notification_activity(bare_request *r)
+{
+    Context c;
+    if (!context_open(&c,r,false)) return problem(r,403,"Please sign in.");
+    const char *cursor=query(r,"after");
+    Id after=integer(cursor), now=(Id)time(NULL);
+    Json *out=json_object_new_object();
+    add_int(out,"latest",activity_latest(c.db,c.actor->id));
+    Json *list=*cursor && after>=0 ? push_activity_rows(c.db,c.actor->id,after,now,true)
+        : json_object_new_array();
+    for (size_t i=0;i<json_object_array_length(list);i++) {
+        Json *row=json_object_array_get_idx(list,i);
+        add(row,"reply",json_object_new_boolean(push_can_reply(c.db,c.actor->id,val(row,"id"),true)));
+        if (!flag(row,"show_preview")) {
+            json_object_object_del(row,"author");
+            json_object_object_del(row,"preview");
+            json_object_object_del(row,"workspace");
+            if (strcmp(str(row,"kind"),"dm"))
+                add_text(row,"conversation","Channel message");
+        }
+    }
+    add(out,"rows",list);
+    context_close(&c);
+    return reply(r,out,200);
+}
+
+bare_response *conversation_notification(bare_request *r)
+{
+    bool write=bare_request_method(r)==BARE_POST;
+    conversation_notification_input p;
+    if (write && conversation_notification_input_bind(r,&p)!=BARE_OK)
+        return problem(r,422,"Choose whether to mute this conversation.");
+    Context c;
+    if (!context_open(&c,r,write)) return problem(r,404,"Conversation unavailable.");
+    if (!c.channel || !channel_joined(c.db,c.channel,c.actor->id)) {
+        context_close(&c);
+        return problem(r,404,"Conversation unavailable.");
+    }
+    if (write) {
+        bool saved=(p.muted ?
+            run_sql(c.db,"INSERT OR IGNORE INTO conversation_mutes(channel_id,user_id) VALUES(?,?)","ii",c.channel,c.actor->id) :
+            run_sql(c.db,"DELETE FROM conversation_mutes WHERE channel_id=? AND user_id=?","ii",c.channel,c.actor->id)) &&
+            context_commit(&c);
+        context_close(&c);
+        return saved ? ok(r) : problem(r,503,"Could not save this conversation’s notification settings.");
+    }
+    Json *out=json_object_new_object();
+    add(out,"muted",json_object_new_boolean(number(c.db,"SELECT 1 FROM conversation_mutes WHERE channel_id=? AND user_id=?",
+        "ii",c.channel,c.actor->id)));
+    context_close(&c);
+    return reply(r,out,200);
 }
 
 bare_response *mention_picker(bare_request *r)

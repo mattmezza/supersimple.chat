@@ -92,7 +92,7 @@ Id latest_thread_reply(const Context *c, Id thread)
     return number(c->db,"SELECT latest_reply_id FROM messages WHERE channel_id=? AND id=?","ii",c->channel,thread);
 }
 
-static bool save_thread_read(const Context *c, Id thread, Id through)
+bool save_thread_read(const Context *c, Id thread, Id through)
 {
     return run_sql(c->db,"INSERT INTO thread_reads VALUES(?,?,?) ON CONFLICT(message_id,user_id) DO UPDATE "
         "SET last_id=excluded.last_id WHERE thread_reads.last_id<excluded.last_id","iii",thread,c->actor->id,through);

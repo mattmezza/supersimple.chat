@@ -1239,12 +1239,17 @@ bare_response *timeline(bare_request *r)
     if (!thread && latest && (!bound || first_unread) && !day && auto_read &&
         number(c.db,"SELECT coalesce((SELECT last_id FROM channel_reads WHERE channel_id=? AND user_id=?),0)<?",
                "iii",c.channel,c.actor->id,latest) && context_write(&c)) {
-        run_sql(c.db,"INSERT INTO channel_reads VALUES(?,?,?) ON CONFLICT(channel_id,user_id) DO UPDATE SET "
-                     "last_id=max(last_id,excluded.last_id)","iii",c.channel,c.actor->id,latest);
+        save_channel_read(&c,latest);
         context_commit(&c);
     }
     context_close(&c);
     return response;
+}
+
+bool save_channel_read(const Context *c, Id through)
+{
+    return run_sql(c->db,"INSERT INTO channel_reads VALUES(?,?,?) ON CONFLICT(channel_id,user_id) DO UPDATE SET "
+        "last_id=max(last_id,excluded.last_id)","iii",c->channel,c->actor->id,through);
 }
 
 static bool belongs(Context *c, Id id)

@@ -157,6 +157,18 @@
       "ids": {"type":"array","min_items":1,"max_items":80,"required":false,"items":{"type":"i64","min":1}}
     }
   },
+  "notification_read_input": {
+    "kind": "input",
+    "fields": {
+      "activity": {"type":"i64","source":"path","min":1}
+    }
+  },
+  "conversation_notification_input": {
+    "kind": "input",
+    "fields": {
+      "muted": {"type":"bool"}
+    }
+  },
   "push_subscription_input": {
     "kind": "input",
     "unknown": "ignore",

@@ -145,6 +145,102 @@ def verify_unified_push(owner, member, mid, database, key, secret, private_origi
         assert subscriptions() == []
 
 
+def verify_native_activity(owner, member, workspace, channel, mid, database):
+    route = "/notifications/activity"
+    original = f"/w/{workspace}"
+    chat = original + f"/c/{channel}"
+    other_workspace = owner.settings(workspace, "workspace", {"name":"Quiet fixture"})["id"]
+    other = f"/w/{other_workspace}"
+    invite = owner.settings(other_workspace,"invite",{"email":"member@example.test","role":"member"})["url"]
+    member.call("/authenticate/login",{"email":"member@example.test","password":"chat-test-pwd",
+                "invite":parse_qs(urlsplit(invite).query)["invite"][0]})
+    member.session()
+    settings = {"notify":"mentions","email_digest":False,"push":True,"digest_time":"09:00",
+                "timezone":"UTC","paused_until":0,"show_preview":False}
+    member.call(original+"/account/notifications", settings)
+    member.call(other+"/account/notifications", dict(settings,notify="nothing"))
+    other_channel = owner.call(other+"/state")["channels"][0]["id"]
+    other_chat = other + f"/c/{other_channel}"
+    starting = member.call(route)
+    assert not starting["rows"]
+    after = starting["latest"]
+
+    def visible():
+        return {row["message_id"]:row for row in member.call(route+f"?after={after}")["rows"]}
+
+    def send(path, body, **extra):
+        return owner.call(path+"/messages/send",{"body":body,**extra})["id"]
+
+    mention = f"@[Tess](user:{mid})"
+    first = send(chat,"Mention "+mention)
+    muted_workspace = send(other_chat,"Quiet workspace "+mention)
+    ordinary = send(chat,"No mention")
+    direct = owner.call(original+"/direct-messages/send",
+                        {"users":[mid],"body":"Private message","nonce":"native-notification-direct"})["id"]
+    direct_chat = original + f"/c/{direct}"
+    selected = visible()
+    assert first in selected and muted_workspace not in selected and ordinary not in selected
+    assert selected[first]["reply"] and "author" not in selected[first] and "preview" not in selected[first]
+    direct_row = next(row for row in selected.values() if row["channel_id"] == direct)
+    assert direct_row["reason"] == 3 and direct_row["conversation"] == "Direct message"
+    teammate = Client(owner.base)
+    teammate_invite = owner.settings(workspace,"invite",{"email":"teammate@example.test","role":"member"})["url"]
+    teammate.register("teammate@example.test","Teammate Member",parse_qs(urlsplit(teammate_invite).query)["invite"][0])
+    teammate_id = teammate.call("/state")["me"]["id"]
+    group = owner.call(original+"/direct-messages/send",
+                      {"users":[mid,teammate_id],"body":"Group message","nonce":"native-notification-group"})["id"]
+    assert next(row for row in visible().values() if row["channel_id"] == group)["conversation"] == "Group message"
+    authored = member.call(chat+"/messages/send",{"body":"Member’s thread source"})["id"]
+    followed = send(chat,"Reply to the followed thread",thread=authored)
+    assert visible()[followed]["reason"] == 2 and visible()[followed]["thread_id"] == authored
+
+    member.call(original+"/account/notifications",dict(settings,notify="all",show_preview=True))
+    member.call(other+"/account/notifications",dict(settings,show_preview=True))
+    after = member.call(route)["latest"]
+    first = send(chat,"Ordinary subscribed message")
+    second = send(other_chat,"Second workspace "+mention)
+    selected = visible()
+    assert selected[first]["reason"] == 1 and selected[first]["preview"] == "Ordinary subscribed message"
+    assert selected[second]["workspace_id"] == other_workspace
+    member.call(other+"/account/snooze",{"until":int(time.time())+180})
+    assert first in visible() and second not in visible()
+    member.call(other+"/account/snooze",{"until":0})
+    member.call(other+"/account/notifications",dict(settings,push=False))
+    assert second not in visible()
+
+    assert member.call(direct_chat+"/notification") == {"muted":False}
+    member.call(direct_chat+"/notification",{"muted":True})
+    assert member.call(direct_chat+"/notification") == {"muted":True}
+    assert owner.call(direct_chat+"/notification") == {"muted":False}
+    member.call(other+f"/c/{direct}/notification",{"muted":True},code=404)
+    muted_dm = send(direct_chat,"Muted direct message")
+    assert muted_dm not in visible()
+    assert any(row["message_id"] == muted_dm for row in member.call("/activity"))
+    member.call(direct_chat+"/notification",{"muted":False})
+    assert muted_dm in visible()
+
+    read = route+f"/{selected[first]['id']}/read"
+    owner.call(read,{},code=404)
+    member.call(read,{},csrf=False,code=403)
+    member.call(read,{})
+    assert first not in visible()
+
+    reply = route+f"/{visible()[muted_dm]['id']}/reply"
+    payload = {"body":"Quick DM reply","nonce":"native-push-reply-fixture"}
+    owner.call(reply,payload,code=404)
+    result = member.call(reply,payload)
+    assert member.call(reply,payload) == result
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT id,thread_id,user_id FROM messages WHERE nonce=?", (payload["nonce"],)).fetchall() == [
+            (result["id"],None,mid)]
+        assert db.execute("SELECT last_id FROM channel_reads WHERE channel_id=? AND user_id=?",
+                          (channel,mid)).fetchone() == (first,)
+        db.execute("UPDATE sessions SET expires=0 WHERE user_id=?", (mid,))
+    member.call(reply,dict(payload,nonce="expired-notification-session"),code=401)
+    with sqlite3.connect(database) as db:
+        assert not db.execute("SELECT 1 FROM messages WHERE nonce='expired-notification-session'").fetchone()
+
+
 def run(temp):
     directory = Path(temp)
     cert, tls_key, vapid_key = (directory / name for name in ("cert.pem", "smtp.pem", "vapid.pem"))
@@ -257,7 +353,8 @@ def run(temp):
                 assert db.execute("SELECT mail_job_id FROM digest_due WHERE user_id=?", (mid,)).fetchone() == (None,)
             assert smtp.captured.empty()
             verify_push_reply(owner, member, route, mid, directory/"chat.db")
-            print("Upload limits, Web Push and UnifiedPush registration, inline replies, and durable TLS digest retries passed")
+            verify_native_activity(owner, member, ws, channel, mid, directory/"chat.db")
+            print("Upload limits, Web Push and UnifiedPush registration, workspace notification filters, actions, and durable TLS digest retries passed")
         finally:
             proc.terminate()
             proc.wait(timeout=10)

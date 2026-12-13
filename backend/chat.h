@@ -135,6 +135,8 @@ bool channel_post_allowed(sqlite3 *, Id channel, Id user);
 bool thread_locked(sqlite3 *, Id channel, Id thread);
 void workspace_threads(const Context *, Json *, Id before, Id after, Id through, const char *filter);
 Id latest_thread_reply(const Context *, Id thread);
+bool save_thread_read(const Context *, Id thread, Id through);
+bool save_channel_read(const Context *, Id through);
 void mark_thread_seen(Context *, Id thread, Id through);
 bare_response *thread_read(bare_request *);
 bool admin(const Context *);
@@ -148,9 +150,10 @@ bool push_keygen(void);
 bool push_configured(void);
 int push_send(const char *, const char *, const char *, const char *, bool);
 int push_send_call(const char *, const char *, const char *, const char *, const char *, Id);
-bool push_can_reply(sqlite3 *, Id user, Id activity);
+bool push_can_reply(sqlite3 *, Id user, Id activity, bool native);
 void dispatch_push(const app_state *, Id now);
 void queue_call_push(const Context *, const char *room);
+void queue_call_cancel(bare_tx *, const char *room, Id user);
 void dispatch_call_push(const app_state *, const char *payload);
 void queue_due_digests(const app_state *, Id now);
 bool digest_mail_deliver(const app_state *, const bare_job *);
@@ -163,6 +166,10 @@ bool mail_job_active(sqlite3 *, const bare_job *);
 bare_response *push_settings(bare_request *);
 bare_response *push_test(bare_request *);
 bare_response *push_reply(bare_request *);
+bare_response *native_notification_activity(bare_request *);
+bare_response *native_notification_reply(bare_request *);
+bare_response *native_notification_read(bare_request *);
+bare_response *conversation_notification(bare_request *);
 Json *meeting_invitations(const Context *);
 void chat_schedule(void *, const bare_worker_control *);
 extern const bare_job_handler chat_job_handlers[];
@@ -200,13 +207,18 @@ Id activity_latest(sqlite3 *, Id);
 Id activity_sound(sqlite3 *, Id, char sound[17]);
 Json *activity_unread_workspaces(sqlite3 *, Id);
 Json *activity_rows(sqlite3 *, Id, Id, Id, Id, bool, Id);
-Json *push_activity_rows(sqlite3 *, Id, Id, Id);
+Json *push_activity_rows(sqlite3 *, Id, Id, Id, bool native);
+#define CHAT_CHANNEL_NOT_MUTED(channel, user) \
+    "NOT EXISTS(SELECT 1 FROM conversation_mutes muted WHERE muted.channel_id=" channel ".id AND muted.user_id=" user ") "
+#define CHAT_NOT_SNOOZED(clock) \
+    "coalesce(p.paused_until,0)<=" clock " " \
+    "AND (coalesce(recipient.status_snooze,recipient_user.status_snooze,0)=0 OR " \
+    "coalesce(CASE WHEN recipient.status_text IS NULL THEN recipient_user.status_until ELSE recipient.status_until END,0)<=" clock ") "
 #define CHAT_PUSH_ACTIVITY_ALLOWED(clock) \
     "coalesce(p.push,1)=1 AND coalesce(p.notify,'mentions')<>'nothing' " \
-    "AND (a.reason>1 OR p.notify='all') AND coalesce(p.paused_until,0)<=" clock " " \
-    "AND (coalesce(recipient.status_snooze,recipient_user.status_snooze,0)=0 OR " \
-    "coalesce(CASE WHEN recipient.status_text IS NULL THEN recipient_user.status_until ELSE recipient.status_until END,0)<=" clock ") " \
-    "AND a.created<=" clock "-15 AND a.created>" clock "-86400"
+    "AND (a.reason>1 OR p.notify='all') AND " CHAT_NOT_SNOOZED(clock) \
+    "AND c.archived IS NULL AND msg.deleted_at IS NULL AND " CHAT_CHANNEL_NOT_MUTED("c","a.user_id") \
+    "AND a.created>" clock "-86400 "
 bare_response *bot_channels(bare_request *);
 bare_response *bot_messages(bare_request *);
 bare_response *bot_manage(bare_request *);

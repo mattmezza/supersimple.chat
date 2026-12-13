@@ -259,10 +259,11 @@ void dispatch_push(const app_state *app, Id now)
     if (!db) return;
     Json *targets=rows(db,"SELECT s.* FROM push_subscriptions s JOIN users recipient_user ON recipient_user.id=s.user_id "
         "WHERE s.next_attempt<=?1 "
-        "AND EXISTS(SELECT 1 FROM activity a JOIN messages m ON m.id=a.message_id JOIN channels c ON c.id=m.channel_id "
+        "AND EXISTS(SELECT 1 FROM activity a JOIN messages msg ON msg.id=a.message_id JOIN channels c ON c.id=msg.channel_id "
         "LEFT JOIN user_preferences p ON p.workspace_id=c.workspace_id AND p.user_id=s.user_id "
         "LEFT JOIN workspace_profiles recipient ON recipient.workspace_id=c.workspace_id AND recipient.user_id=s.user_id "
-        "WHERE a.user_id=s.user_id AND a.read_at IS NULL AND a.id>s.last_activity AND " CHAT_PUSH_ACTIVITY_ALLOWED("?1") ") "
+        "WHERE a.user_id=s.user_id AND a.read_at IS NULL AND a.id>s.last_activity AND " CHAT_PUSH_ACTIVITY_ALLOWED("?1")
+        "AND (s.native_instance<>'' OR a.created<=?1-15)) "
         "ORDER BY s.next_attempt,s.id LIMIT 6","i",now);
     for (size_t i=0;i<json_object_array_length(targets);i++)
         run_sql(db,"UPDATE push_subscriptions SET next_attempt=? WHERE id=?","ii",now+120,
@@ -272,7 +273,8 @@ void dispatch_push(const app_state *app, Id now)
         Json *target=json_object_array_get_idx(targets,i);
         Id id=val(target,"id"), user=val(target,"user_id"), cursor=val(target,"last_activity");
         if (!(db=db_begin(app,false,&tx))) break;
-        Json *list=push_activity_rows(db,user,cursor,now);
+        bool native=*str(target,"native_instance");
+        Json *list=push_activity_rows(db,user,cursor,now,native);
         Id count=(Id)json_object_array_length(list), highest=cursor;
         Json *recent=json_object_array_get_idx(list,0);
         Json *payload=NULL;
@@ -293,7 +295,7 @@ void dispatch_push(const app_state *app, Id now)
             clear(&preview);
             if (count==1) add_int(payload,"activity",highest);
             add_int(payload,"count",activity_count(db,user));
-            if (has_preview && push_can_reply(db,user,highest))
+            if (has_preview && push_can_reply(db,user,highest,false))
                 add(payload,"reply",json_object_new_boolean(true));
             if (strlen(json_object_to_json_string_ext(payload,JSON_C_TO_STRING_PLAIN))>1400) {
                 add_text(payload,"body",summary);
@@ -303,7 +305,6 @@ void dispatch_push(const app_state *app, Id now)
             highest=number(db,"SELECT coalesce(max(id),?) FROM activity WHERE user_id=?","ii",cursor,user);
         }
         db_end(tx,false);
-        bool native=*str(target,"native_instance");
         if (payload) {
             const char *notice=native ? "{\"kind\":\"activity\"}" : json_object_to_json_string_ext(payload,JSON_C_TO_STRING_PLAIN);
             status=push_send(str(target,"endpoint"),str(target,"p256dh"),str(target,"auth"),notice,native);
@@ -330,24 +331,38 @@ void dispatch_push(const app_state *app, Id now)
     json_object_put(targets);
 }
 
-void queue_call_push(const Context *c, const char *room)
+static void queue_call_notice(bare_tx *tx, const char *room, Id user, bool cancel)
 {
-    if (!env("CHAT_UNIFIED_PUSH_ORIGINS") || !push_configured()) return;
-    Json *targets=rows(c->db,"SELECT s.id FROM channels ch "
+    const char *origins=env("CHAT_UNIFIED_PUSH_ORIGINS");
+    if (!origins || !*origins || !push_configured()) return;
+    sqlite3 *db=bare_tx_sqlite(tx);
+    Json *targets=rows(db,"SELECT s.id FROM rooms r JOIN channels ch ON ch.id=r.channel_id "
+        "JOIN messages message ON message.id=r.message_id AND message.created>unixepoch()-45 "
         "JOIN channel_members cm ON cm.channel_id=ch.id JOIN members m "
         "ON m.workspace_id=ch.workspace_id AND m.user_id=cm.user_id "
         "JOIN push_subscriptions s ON s.user_id=cm.user_id AND s.native_instance<>'' "
         "LEFT JOIN user_preferences p ON p.workspace_id=ch.workspace_id AND p.user_id=cm.user_id "
-        "WHERE ch.id=? AND ch.kind='dm' AND cm.user_id<>? AND coalesce(p.incoming_calls,1)=1",
-        "ii",c->channel,c->actor->id);
+        "WHERE r.id=?1 AND ch.kind='dm' AND cm.user_id<>r.host AND (?2=0 OR cm.user_id=?2) "
+        "AND (?3 OR (coalesce(p.incoming_calls,1)=1 AND coalesce(p.push,1)=1 AND "
+        CHAT_CHANNEL_NOT_MUTED("ch","cm.user_id") "))","sii",room,user,(Id)cancel);
     for (size_t i=0;i<json_object_array_length(targets);i++) {
-        char payload[64];
-        snprintf(payload,sizeof(payload),"%s:%lld",room,val(json_object_array_get_idx(targets,i),"id"));
+        char payload[72];
+        snprintf(payload,sizeof(payload),"%s:%lld%s",room,val(json_object_array_get_idx(targets,i),"id"),cancel ? ":cancel" : "");
         const bare_job_input job={.kind=BARE_STR("call_push"),.payload=bytes(payload),
             .locale=BARE_STR("en"),.available_at=time(NULL),.max_attempts=1};
-        if (bare_job_enqueue(context_tx(c),&job)!=BARE_OK) break;
+        if (bare_job_enqueue(tx,&job)!=BARE_OK) break;
     }
     json_object_put(targets);
+}
+
+void queue_call_push(const Context *c, const char *room)
+{
+    queue_call_notice(context_tx(c),room,0,false);
+}
+
+void queue_call_cancel(bare_tx *tx, const char *room, Id user)
+{
+    queue_call_notice(tx,room,user,true);
 }
 
 void dispatch_call_push(const app_state *app, const char *payload)
@@ -357,7 +372,10 @@ void dispatch_call_push(const app_state *app, const char *payload)
     char room[33];
     memcpy(room,payload,room_length);
     room[room_length]=0;
-    Id id=integer(payload+room_length+1);
+    char *suffix=NULL;
+    Id id=strtoll(payload+room_length+1,&suffix,10);
+    bool cancel=!strcmp(suffix,":cancel");
+    if (id<=0 || (*suffix && !cancel)) return;
     bare_tx *tx;
     sqlite3 *db=db_begin(app,false,&tx);
     if (!db) return;
@@ -367,17 +385,20 @@ void dispatch_call_push(const app_state *app, const char *payload)
         "JOIN members m ON m.workspace_id=ch.workspace_id AND m.user_id=s.user_id "
         "JOIN channel_members cm ON cm.channel_id=ch.id AND cm.user_id=s.user_id "
         "LEFT JOIN user_preferences p ON p.workspace_id=ch.workspace_id AND p.user_id=s.user_id "
-        "WHERE r.id=? AND r.ready=1 AND r.ended IS NULL AND ch.kind='dm' AND ch.archived IS NULL "
-        "AND message.created>unixepoch()-45 AND r.host<>s.user_id AND coalesce(p.incoming_calls,1)=1 "
+        "JOIN users recipient_user ON recipient_user.id=s.user_id "
+        "LEFT JOIN workspace_profiles recipient ON recipient.workspace_id=ch.workspace_id AND recipient.user_id=s.user_id "
+        "WHERE r.id=? AND r.ready=1 AND ch.kind='dm' AND message.created>unixepoch()-45 AND r.host<>s.user_id "
+        "AND (? OR (r.ended IS NULL AND ch.archived IS NULL AND coalesce(p.incoming_calls,1)=1 AND coalesce(p.push,1)=1 "
+        "AND " CHAT_CHANNEL_NOT_MUTED("ch","s.user_id") "AND " CHAT_NOT_SNOOZED("unixepoch()")
         "AND NOT EXISTS(SELECT 1 FROM participants mine WHERE mine.room_id=r.id AND mine.peer='u'||s.user_id) "
-        "AND NOT EXISTS(SELECT 1 FROM signals ds WHERE ds.room_id=r.id AND ds.sender='u'||s.user_id AND ds.kind='declined')",
-        "is",id,room);
+        "AND NOT EXISTS(SELECT 1 FROM signals ds WHERE ds.room_id=r.id AND ds.sender='u'||s.user_id AND ds.kind='declined')))",
+        "isi",id,room,(Id)cancel);
     db_end(tx,false);
     Json *target=json_object_array_get_idx(targets,0);
     if (target) {
         Id expires=val(target,"expires");
         Json *notice=json_object_new_object();
-        add_text(notice,"kind","call");
+        add_text(notice,"kind",cancel ? "call_cancel" : "call");
         add_int(notice,"workspace",val(target,"workspace_id"));
         add_int(notice,"channel",val(target,"channel_id"));
         add_text(notice,"room",room);

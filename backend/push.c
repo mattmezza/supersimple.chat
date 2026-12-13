@@ -313,7 +313,7 @@ static int send_push(const char *endpoint, const char *p256dh, const char *auth,
 
 int push_send(const char *endpoint, const char *p256dh, const char *auth, const char *body, bool native)
 {
-    return send_push(endpoint,p256dh,auth,body,native,"900","normal","ChatActivity");
+    return send_push(endpoint,p256dh,auth,body,native,"900",native ? "high" : "normal","ChatActivity");
 }
 
 int push_send_call(const char *endpoint, const char *p256dh, const char *auth, const char *body,
@@ -417,31 +417,33 @@ bare_response *push_test(bare_request *r)
     return response;
 }
 
-static Id push_reply_thread(Context *c, Id activity)
+static bool push_reply_target(Context *c, Id activity, bool native, Id *thread)
 {
-    sqlite3_stmt *s=sql(c->db,"SELECT ch.id,root.id FROM activity a JOIN messages msg ON msg.id=a.message_id "
+    sqlite3_stmt *s=sql(c->db,"SELECT ch.id,CASE WHEN ?3 AND ch.kind='dm' AND msg.thread_id IS NULL THEN 0 ELSE root.id END "
+        "FROM activity a JOIN messages msg ON msg.id=a.message_id "
         "JOIN channels ch ON ch.id=msg.channel_id "
         "JOIN messages root ON root.id=coalesce(msg.thread_id,msg.id) AND root.channel_id=ch.id "
         "WHERE a.id=? AND a.user_id=? AND msg.deleted_at IS NULL AND root.deleted_at IS NULL "
-        "AND root.thread_id IS NULL AND root.thread_locked=0 AND ch.archived IS NULL","ii",activity,c->actor->id);
-    Id thread=0;
+        "AND root.thread_id IS NULL AND ch.archived IS NULL "
+        "AND (root.thread_locked=0 OR (?3 AND ch.kind='dm' AND msg.thread_id IS NULL))","iii",activity,c->actor->id,(Id)native);
     if (s && sqlite3_step(s)==SQLITE_ROW) {
         c->channel=sqlite3_column_int64(s,0);
-        thread=sqlite3_column_int64(s,1);
+        *thread=sqlite3_column_int64(s,1);
     }
     sqlite3_finalize(s);
-    return thread && channel_access(c->db,c->channel,c->actor->id,&c->workspace,&c->role) &&
-        channel_joined(c->db,c->channel,c->actor->id) && channel_post_allowed(c->db,c->channel,c->actor->id) ? thread : 0;
+    return c->channel && channel_access(c->db,c->channel,c->actor->id,&c->workspace,&c->role) &&
+        channel_joined(c->db,c->channel,c->actor->id) && channel_post_allowed(c->db,c->channel,c->actor->id);
 }
 
-bool push_can_reply(sqlite3 *db, Id user, Id activity)
+bool push_can_reply(sqlite3 *db, Id user, Id activity, bool native)
 {
     Actor recipient={.id=user};
     Context c={.db=db,.actor=&recipient};
-    return push_reply_thread(&c,activity)>0;
+    Id thread=0;
+    return push_reply_target(&c,activity,native,&thread);
 }
 
-bare_response *push_reply(bare_request *r)
+static bare_response *notification_reply(bare_request *r, bool native)
 {
     bool write=bare_request_method(r)==BARE_POST;
     push_reply_input p;
@@ -450,8 +452,8 @@ bare_response *push_reply(bare_request *r)
     Id activity=write ? p.activity : integer(param(r,"activity"));
     Context c;
     if (!context_open(&c,r,write)) return problem(r,503,"Reply unavailable.");
-    Id thread=push_reply_thread(&c,activity);
-    if (!thread) {
+    Id thread=0;
+    if (!push_reply_target(&c,activity,native,&thread)) {
         context_close(&c);
         return problem(r,404,"Reply unavailable.");
     }
@@ -467,4 +469,38 @@ bare_response *push_reply(bare_request *r)
     context_close(&c);
     message_id_output result={.id=id};
     return saved ? bare_json(r,&message_id_output_spec,&result) : problem(r,422,"Could not send this reply.");
+}
+
+bare_response *push_reply(bare_request *r)
+{
+    return notification_reply(r,false);
+}
+
+bare_response *native_notification_reply(bare_request *r)
+{
+    return notification_reply(r,true);
+}
+
+bare_response *native_notification_read(bare_request *r)
+{
+    notification_read_input p;
+    if (notification_read_input_bind(r,&p)!=BARE_OK) return problem(r,422,"Choose an activity to mark as read.");
+    Context c;
+    if (!context_open(&c,r,true)) return problem(r,403,"Please sign in.");
+    sqlite3_stmt *s=sql(c.db,"SELECT m.channel_id,m.id,coalesce(m.thread_id,0) FROM activity a "
+        "JOIN messages m ON m.id=a.message_id WHERE a.id=? AND a.user_id=?","ii",p.activity,c.actor->id);
+    Id message=0, thread=0;
+    if (s && sqlite3_step(s)==SQLITE_ROW) {
+        c.channel=sqlite3_column_int64(s,0);
+        message=sqlite3_column_int64(s,1);
+        thread=sqlite3_column_int64(s,2);
+    }
+    sqlite3_finalize(s);
+    bool allowed=message && channel_access(c.db,c.channel,c.actor->id,NULL,NULL);
+    bool saved=allowed && (thread ? save_thread_read(&c,thread,message) : save_channel_read(&c,message)) &&
+        run_sql(c.db,"UPDATE activity SET read_at=unixepoch() WHERE user_id=? AND read_at IS NULL "
+            "AND message_id IN (SELECT id FROM messages WHERE channel_id=? AND coalesce(thread_id,0)=? AND id<=?)",
+            "iiii",c.actor->id,c.channel,thread,message) && context_commit(&c);
+    context_close(&c);
+    return saved ? ok(r) : problem(r,allowed ? 503 : 404,"Could not mark this notification as read.");
 }
