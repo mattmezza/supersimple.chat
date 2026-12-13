@@ -423,7 +423,7 @@ static bool push_reply_target(Context *c, Id activity, bool native, Id *thread)
         "FROM activity a JOIN messages msg ON msg.id=a.message_id "
         "JOIN channels ch ON ch.id=msg.channel_id "
         "JOIN messages root ON root.id=coalesce(msg.thread_id,msg.id) AND root.channel_id=ch.id "
-        "WHERE a.id=? AND a.user_id=? AND msg.deleted_at IS NULL AND root.deleted_at IS NULL "
+        "WHERE a.id=?1 AND a.user_id=?2 AND msg.deleted_at IS NULL AND root.deleted_at IS NULL "
         "AND root.thread_id IS NULL AND ch.archived IS NULL "
         "AND (root.thread_locked=0 OR (?3 AND ch.kind='dm' AND msg.thread_id IS NULL))","iii",activity,c->actor->id,(Id)native);
     if (s && sqlite3_step(s)==SQLITE_ROW) {
