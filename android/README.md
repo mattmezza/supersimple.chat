@@ -14,6 +14,8 @@ cd android
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
+Run `./gradlew :app:connectedDebugAndroidTest` from `android/` with a device or emulator attached to check account storage and session isolation.
+
 The build uses the pinned Videocalls source under `vendor/videocalls`. To test changes from a local Videocalls checkout, pass `-PvideocallsDir=/path/to/videocalls/sdk/android` to Gradle.
 
 Run `make test` and `npm run test:browser` from the repository root when changing the app.
@@ -30,7 +32,17 @@ adb reverse tcp:8081 tcp:8081
 
 The app accepts HTTP for local addresses after confirmation. Android 17 and later ask for local network permission when you connect to a local server.
 
+For Google or organization sign-in, confirm your account in the browser, then tap **Open Super Simple Chat**. Self-hosted servers need the [Android sign-in routes and migrations](../docs/guides/identity-notifications.md#sign-in-from-android).
+
 Share text or files to Super Simple Chat from another Android app. Choose a conversation and confirm to send. Sharing a Super Simple Chat conversation or invitation link opens it in the app.
+
+## Calls
+
+When your server has Videocalls enabled, open a conversation and use **Call options** to start a voice or video call. Use **Join call** to enter an ongoing call. Android asks for microphone and camera access when you need them. You can join without granting either permission.
+
+Camera background blur and starting call recordings are available in the web app. In a video call or a call with recording enabled, open **More call options** and choose **Open conversation in browser**. Confirm to leave the Android call and open its conversation. Join from the browser when you are ready. Recordings posted to the call thread can be played on Android.
+
+When testing a self-hosted Videocalls deployment, use separate accounts to start a call from Android and join from a browser, then switch roles. Check that the phone can reach the node’s advertised media address or TURN relay. `adb reverse` forwards TCP for chat and signaling. Direct UDP media still needs a reachable address. See the [Videocalls Android integration checklist](vendor/videocalls/README.md) for media and lifecycle checks.
 
 ## Notifications
 

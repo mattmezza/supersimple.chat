@@ -2,14 +2,17 @@ package chat.supersimple.app.call
 
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.RingtoneManager
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -187,6 +190,8 @@ private fun CallScreen(
     var showMore by remember { mutableStateOf(false) }
     var showDevices by remember { mutableStateOf(false) }
     var confirmEnd by remember { mutableStateOf(false) }
+    var openInBrowser by remember { mutableStateOf(false) }
+    var browserUnavailable by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf<CallPerson?>(null) }
     var annotate by remember { mutableStateOf(false) }
     var bluetoothTarget by remember { mutableStateOf<Int?>(null) }
@@ -230,6 +235,13 @@ private fun CallScreen(
                         onClick = { showMore = false; controller.annotate(screenId, null) })
                     if (view.canEnd) DropdownMenuItem(text = { Text("End call for everyone") }, enabled = connected,
                         onClick = { showMore = false; confirmEnd = true })
+                    if (view.video || view.recordingsAvailable) {
+                        DropdownMenuItem(text = { Text("Open conversation in browser") }, onClick = {
+                            showMore = false
+                            browserUnavailable = false
+                            openInBrowser = true
+                        })
+                    }
                 }
             }
         }
@@ -313,6 +325,34 @@ private fun CallScreen(
                 }
             }
         }, confirmButton = { TextButton(onClick = { showDevices = false }) { Text("Done") } })
+    if (openInBrowser) AlertDialog(
+        onDismissRequest = { openInBrowser = false },
+        title = { Text("Open conversation in browser?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val features = when {
+                    view.video && view.recordingsAvailable -> "Use camera blur or start a call recording in the browser."
+                    view.recordingsAvailable -> "Start a call recording in the browser."
+                    else -> "Use camera blur in the browser."
+                }
+                Text("$features Opening the conversation will leave this Android call.")
+                if (browserUnavailable) Text("This device doesn’t have a browser that can open the conversation.",
+                    color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val url = request.api.url("/?w=${request.workspace}&c=${request.channel}")
+                try {
+                    CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(url))
+                    controller.leave()
+                } catch (_: ActivityNotFoundException) {
+                    browserUnavailable = true
+                }
+            }) { Text("Leave and open") }
+        },
+        dismissButton = { TextButton({ openInBrowser = false }) { Text("Cancel") } },
+    )
     if (confirmEnd) Confirmation("End call for everyone?", "End call", { confirmEnd = false }) { controller.end() }
     confirmRemove?.let { person ->
         Confirmation("Remove ${person.name} from the call?", "Remove", { confirmRemove = null }) { controller.remove(person.id) }
