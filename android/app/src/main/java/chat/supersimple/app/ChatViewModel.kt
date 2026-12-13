@@ -39,6 +39,7 @@ internal data class AppState(
     val authPath: String = "/login",
     val authMessage: String = "",
     val authError: String = "",
+    val webSignInUrl: String? = null,
     val suggestedServer: String = "",
     val chat: ChatUiState = ChatUiState(),
     val panel: PanelRoute? = null,
@@ -148,7 +149,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         navigation?.cancel()
         val api = currentApi
         navigation = viewModelScope.launch {
-            screen.update { it.copy(authPath = path, authError = "", authMessage = "", busy = true) }
+            screen.update { it.copy(authPath = path, authError = "", authMessage = "", webSignInUrl = null, busy = true) }
             try {
                 val page = SignInPage.from(api.html(path))
                 if (api === currentApi) screen.update { it.copy(signIn = page, ready = true) }
@@ -208,22 +209,44 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         navigation?.cancel()
         navigation = viewModelScope.launch {
             nativeSignIn = null
-            screen.update { it.copy(busy = true, authError = "", authMessage = "") }
+            screen.update { it.copy(busy = true, authError = "", authMessage = "", webSignInUrl = null) }
             try {
                 val attempt = api.beginNativeSso(path, screen.value.authPath)
                 if (api !== currentApi) return@launch
-                nativeSignIn = attempt
-                if (attempt == null) authError("Update this server to sign in to the Android app through your organization.")
-                openBrowser(attempt?.browserUrl ?: api.url(path))
+                if (attempt == null) {
+                    val loginPage = screen.value.authPath
+                    val start = if (api.server.resolve(loginPage)?.queryParameter("verify") != null) loginPage else path
+                    screen.update { it.copy(webSignInUrl = api.url(start)) }
+                } else {
+                    nativeSignIn = attempt
+                    openBrowser(attempt.browserUrl)
+                }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                if (api === currentApi) authError(if (error is ActivityNotFoundException) {
-                    "Install a browser to continue with single sign-on."
-                } else error.readable())
+                if (api === currentApi) {
+                    nativeSignIn = null
+                    browserSignInError(error)
+                }
             } finally {
                 if (api === currentApi) screen.update { it.copy(busy = false) }
             }
         }
+    }
+
+    fun dismissWebSignIn() { screen.update { it.copy(webSignInUrl = null) } }
+
+    fun openWebSignIn(openBrowser: (String) -> Unit) {
+        val url = screen.value.webSignInUrl ?: return
+        dismissWebSignIn()
+        try {
+            openBrowser(url)
+        } catch (error: ActivityNotFoundException) {
+            browserSignInError(error)
+        }
+    }
+
+    private fun browserSignInError(error: Exception) {
+        authError(if (error is ActivityNotFoundException) "Install a web browser to continue with sign-in." else error.readable())
     }
 
     fun completeSso(uri: Uri) {

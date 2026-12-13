@@ -34,6 +34,8 @@ The app accepts HTTP for local addresses after confirmation. Android 17 and late
 
 For Google or organization sign-in, confirm your account in the browser, then tap **Open Super Simple Chat**. Self-hosted servers need the [Android sign-in routes and migrations](../docs/guides/identity-notifications.md#sign-in-from-android).
 
+On older servers, **Continue in browser** signs you in to the web app. Browsers that support a separate sign-in tab may ask you to choose your Google account again.
+
 Share text or files to Super Simple Chat from another Android app. Choose a conversation and confirm to send. Sharing a Super Simple Chat conversation or invitation link opens it in the app.
 
 ## Calls

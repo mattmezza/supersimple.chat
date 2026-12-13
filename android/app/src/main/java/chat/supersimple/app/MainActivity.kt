@@ -14,11 +14,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
@@ -129,7 +131,22 @@ class MainActivity : ComponentActivity() {
                             }
                             state.ready -> {
                                 BackHandler(enabled = state.authPath != "/login") { model.openAuth() }
-                                SignInScreen(state, model) { path -> openSso(api, path) }
+                                SignInScreen(state, model) { path ->
+                                    model.beginSso(api, path) { openSignInBrowser(it) }
+                                }
+                                if (state.webSignInUrl != null) {
+                                    AlertDialog(
+                                        onDismissRequest = model::dismissWebSignIn,
+                                        title = { Text("Sign in on the web") },
+                                        text = { Text("This server needs an update for single sign-on in the Android app. You can sign in to the web app in your browser.") },
+                                        confirmButton = {
+                                            TextButton(onClick = { model.openWebSignIn { openSignInBrowser(it, separateSession = true) } }) {
+                                                Text("Continue in browser")
+                                            }
+                                        },
+                                        dismissButton = { TextButton(onClick = model::dismissWebSignIn) { Text("Cancel") } },
+                                    )
+                                }
                             }
                             else -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                         }
@@ -222,12 +239,6 @@ class MainActivity : ComponentActivity() {
             is ChatAction.JoinCall -> model.calls.open(CallRequest(api, workspace, action.conversationId,
                 state.chat.conversation?.name ?: "Call", action.video, action.room))
             else -> model.action(action)
-        }
-    }
-
-    private fun openSso(api: ChatApi, path: String) {
-        model.beginSso(api, path) { browserUrl ->
-            CustomTabsIntent.Builder().build().launchUrl(this, Uri.parse(browserUrl))
         }
     }
 
