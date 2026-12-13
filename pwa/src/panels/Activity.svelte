@@ -89,7 +89,7 @@
     <div class="feature-filter">
       <button type="button" class="secondary" aria-pressed={!unread} data-activity-filter="0" onclick={() => toggle(false)}>All activity</button>
       <button type="button" class="secondary" aria-pressed={unread} data-activity-filter="1" onclick={() => toggle(true)}>Unread</button>
-      {#if workspaces.length > 1}
+      {#if workspaces.length}
         <div class="workspace-filter">
           <label for="activity-workspace">Workspace</label>
           <select id="activity-workspace" value={scope} onchange={(event) => toggle(unread, +event.currentTarget.value)}>

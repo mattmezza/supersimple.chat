@@ -132,7 +132,7 @@ internal fun ActivityPanel(workspace: Long, api: ChatApi, workspaces: List<ChatW
             filter = it
             error = ""
         }
-        if (supportsWorkspaceFilter && workspaces.size > 1) {
+        if (supportsWorkspaceFilter && workspaces.isNotEmpty()) {
             Column(Modifier.padding(horizontal = 14.dp)) {
                 val options = listOf("0" to "All workspaces") + workspaces.map { it.id.toString() to it.name }
                 ManageChoice("Workspace", scope.toString(), options) {
