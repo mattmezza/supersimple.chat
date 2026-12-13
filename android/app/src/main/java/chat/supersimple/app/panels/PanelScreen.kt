@@ -143,6 +143,7 @@ internal fun PanelScreen(
                 panel = destination,
                 workspace = workspace,
                 workspaceName = workspaceName,
+                workspaceKey = workspaces.firstOrNull { it.id == workspace }?.urlKey.orEmpty(),
                 api = api,
                 onBack = localBack,
                 onOpenConversation = onOpenConversation,

@@ -2,6 +2,8 @@ package chat.supersimple.app.data
 
 import chat.supersimple.app.chat.ChatAttachment
 import chat.supersimple.app.chat.ChatConversation
+import chat.supersimple.app.chat.ChatGif
+import chat.supersimple.app.chat.ChatGifChoice
 import chat.supersimple.app.chat.ChatKind
 import chat.supersimple.app.chat.ChatLinkPreview
 import chat.supersimple.app.chat.ChatMessage
@@ -156,6 +158,7 @@ internal fun ChatApi.message(row: JSONObject, workspace: Long): ChatMessage = Ch
     callCreated = row.optLong("call_created"),
     callPeople = row.optInt("call_people"),
     callReady = row.flag("call_ready"),
+    gif = row.optJSONObject("gif")?.gif(),
     links = row.optJSONArray("links").objects().mapNotNull {
         val link = it.text("url").toHttpUrlOrNull() ?: return@mapNotNull null
         if (link.username.isNotEmpty() || link.password.isNotEmpty()) return@mapNotNull null
@@ -173,8 +176,30 @@ internal fun ChatApi.timeline(data: JSONObject, workspace: Long, thread: Long): 
         after = data.optJSONObject("after")?.optLong("id") ?: 0,
         firstUnread = data.optLong("unread"),
         focus = data.optLong("focus"),
+        gifs = data.flag("gifs"),
     )
 }
+
+private val KlipyHosts = setOf("static.klipy.com", "static1.klipy.com", "static2.klipy.com")
+
+private fun gifUrl(value: String): String? = value.toHttpUrlOrNull()?.takeIf { url ->
+    url.isHttps && url.host in KlipyHosts && url.port == 443 && url.username.isEmpty() && url.password.isEmpty()
+}?.let { value }
+
+private fun JSONObject.gif(): ChatGif? {
+    val url = gifUrl(text("url")) ?: return null
+    return ChatGif(text("slug"), url, text("title"), text("credit"), optInt("width"), optInt("height"))
+}
+
+internal fun JSONObject.gifChoices(): List<ChatGifChoice> = optJSONArray("items").objects().map { row ->
+    val gif = row.optJSONObject("gif")?.gif() ?: error("GIF results are unavailable.")
+    ChatGifChoice(gif, gifUrl(row.text("still")) ?: gifUrl(row.text("preview")) ?: gif.url,
+        row.optLong("expires"), row.text("signature"))
+}
+
+internal fun ChatGif.json(): JSONObject = obj(
+    "slug" to slug, "url" to url, "title" to title, "credit" to credit, "width" to width, "height" to height,
+)
 
 internal fun ChatApi.searchResult(row: JSONObject): ChatSearchResult = ChatSearchResult(
     row.optLong("id"), row.optLong("channel_id"), row.optLong("thread_id"),

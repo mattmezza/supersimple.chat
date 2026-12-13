@@ -69,6 +69,7 @@ internal fun ManagementPanel(
     panel: String,
     workspace: Long,
     workspaceName: String,
+    workspaceKey: String,
     api: ChatApi,
     onBack: () -> Unit,
     onOpenConversation: (Long) -> Unit,
@@ -142,7 +143,7 @@ internal fun ManagementPanel(
                     "Status" -> StatusManagement(requireNotNull(content).optJSONObject("account") ?: JSONObject(), base, api, actions)
                     "Preferences" -> PreferencesOverview(api.origin, onPreference, onChangeServer)
                     "WorkspaceSettings" -> WorkspaceManagement(requireNotNull(content), workspaceName, base, api, actions)
-                    "ChannelDetails" -> ChannelManagement(requireNotNull(content), workspace, id, base, api, actions, onOpenConversation,
+                    "ChannelDetails" -> ChannelManagement(requireNotNull(content), workspace, workspaceKey, id, base, api, actions, onOpenConversation,
                         onOpenMessage, onOpenThread, onBack)
                     "Help" -> {
                         ManageCard("Super Simple Chat") {

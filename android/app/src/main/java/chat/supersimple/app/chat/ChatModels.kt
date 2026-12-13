@@ -86,6 +86,17 @@ data class ChatAttachment(
 )
 
 data class ChatQuote(val name: String, val body: String)
+data class ChatGif(
+    val slug: String,
+    val url: String,
+    val title: String,
+    val credit: String,
+    val width: Int,
+    val height: Int,
+)
+
+data class ChatGifChoice(val gif: ChatGif, val preview: String, val expires: Long, val signature: String)
+
 data class ChatLinkPreview(
     val url: String,
     val host: String,
@@ -126,6 +137,7 @@ data class ChatMessage(
     val pendingKey: String = "",
     val failure: String = "",
     val links: List<ChatLinkPreview> = emptyList(),
+    val gif: ChatGif? = null,
 )
 
 data class ChatTimeline(
@@ -138,6 +150,7 @@ data class ChatTimeline(
     val firstUnread: Long = 0,
     val typing: String = "",
     val focus: Long = 0,
+    val gifs: Boolean = false,
 )
 
 data class ChatSearchResult(
@@ -232,6 +245,13 @@ sealed interface ChatAction {
         val body: String,
         val quoteId: Long = 0,
         val onComplete: (Boolean) -> Unit = {},
+    ) : ChatAction
+    data class SendGif(
+        val scope: ChatScope,
+        val choice: ChatGifChoice,
+        val query: String,
+        val nonce: String,
+        val onComplete: (Boolean) -> Unit,
     ) : ChatAction
     data class Edit(
         val scope: ChatScope,

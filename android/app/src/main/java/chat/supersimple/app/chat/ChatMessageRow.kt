@@ -225,7 +225,8 @@ internal fun ChatMessageRow(
                             Text(quote.body, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                         }
                     }
-                    ChatMessageBody(message, presentation.messageSize) { onAction(ChatAction.OpenProfile(it)) }
+                    if (message.gif != null) ChatGifCard(message.gif, presentation.imagePreviews)
+                    else ChatMessageBody(message, presentation.messageSize) { onAction(ChatAction.OpenProfile(it)) }
                 }
             }
             if (!message.deleted) {

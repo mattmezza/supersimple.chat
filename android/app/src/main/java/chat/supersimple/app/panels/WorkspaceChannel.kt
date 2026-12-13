@@ -33,6 +33,7 @@ import androidx.core.text.HtmlCompat
 import chat.supersimple.app.chat.ChatAvatar
 import chat.supersimple.app.chat.ChatConversationIcon
 import chat.supersimple.app.chat.ChatWorkspaceIcon
+import chat.supersimple.app.chat.appsPath
 import chat.supersimple.app.data.ChatApi
 import chat.supersimple.app.data.ChatApiException
 import chat.supersimple.app.data.conversation
@@ -139,6 +140,7 @@ private data class ChannelConfirmation(val title: String, val detail: String, va
 internal fun ChannelManagement(
     data: JSONObject,
     workspace: Long,
+    workspaceKey: String,
     id: Long,
     base: String,
     api: ChatApi,
@@ -216,6 +218,11 @@ internal fun ChannelManagement(
                     muted = enabled
                 }
             }
+        }
+    }
+    if (joined && !archived && !dm) appsPath(workspaceKey,id)?.let { appPath ->
+        ManageCard("Apps") {
+            ManageLink("Apps in this channel") { actions.browse(context,api.url(appPath)) }
         }
     }
     ManageCard("Members · ${data.optLong("member_count")}") {

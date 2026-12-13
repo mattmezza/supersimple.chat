@@ -41,6 +41,7 @@ import androidx.compose.material.icons.outlined.FormatListBulleted
 import androidx.compose.material.icons.outlined.FormatListNumbered
 import androidx.compose.material.icons.outlined.FormatQuote
 import androidx.compose.material.icons.outlined.FormatStrikethrough
+import androidx.compose.material.icons.outlined.GifBox
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.InsertEmoticon
 import androidx.compose.material.icons.outlined.Link
@@ -249,6 +250,7 @@ internal fun ChatComposer(
     var formatting by rememberSaveable { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
     var emoji by remember { mutableStateOf(false) }
+    var gifPicker by remember(scope) { mutableStateOf(false) }
     var link by remember { mutableStateOf(false) }
     var schedules by remember { mutableStateOf(false) }
     var pickTime by remember { mutableStateOf(false) }
@@ -589,6 +591,12 @@ internal fun ChatComposer(
                 }
                 ChatIconButton(Icons.Outlined.FormatBold, "Formatting", { formatting = !formatting }, enabled = !draft.sending)
                 ChatIconButton(Icons.Outlined.InsertEmoticon, "Add emoji", { emoji = true }, enabled = !draft.sending)
+                if (state.timeline.gifs && !editing) {
+                    ChatIconButton(Icons.Outlined.GifBox, "Add a GIF", {
+                        keyboard?.hide()
+                        gifPicker = true
+                    }, enabled = state.online && !draft.sending)
+                }
                 Box(Modifier.weight(1f))
                 if (!editing && textReady && attachedFiles.isEmpty()) {
                     Box {
@@ -648,6 +656,9 @@ internal fun ChatComposer(
                 style = MaterialTheme.typography.bodySmall,
             )
         }
+    }
+    if (gifPicker && state.timeline.gifs) {
+        ChatGifPicker(state.workspace?.id ?: 0, scope, { gifPicker = false }, onAction)
     }
     if (emoji) {
         ChatEmojiPicker("Choose emoji", { emoji = false }) {

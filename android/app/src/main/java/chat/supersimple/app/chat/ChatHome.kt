@@ -1,5 +1,9 @@
 package chat.supersimple.app.chat
 
+import android.content.ActivityNotFoundException
+import android.net.Uri
+import android.widget.Toast
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -21,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Check
@@ -58,6 +63,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -76,6 +82,7 @@ internal fun ChatHome(state: ChatUiState, hasReleaseNotes: Boolean, onAction: (C
     var directOnly by rememberSaveable { mutableStateOf(false) }
     var collapsed by rememberSaveable { mutableStateOf(longArrayOf()) }
     val work = state.workspace
+    val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val unreadOnly = state.presentation.unreadOnly
     val list = state.conversations.filter { !it.archived && (!unreadOnly || it.unread > 0) }
@@ -312,6 +319,20 @@ internal fun ChatHome(state: ChatUiState, hasReleaseNotes: Boolean, onAction: (C
                             MoreItem(ChatPanel.People, Icons.Outlined.Group, onAction) { moreMenu = false }
                             MoreItem(ChatPanel.Channels, Icons.Outlined.Tag, onAction) { moreMenu = false }
                             MoreItem(ChatPanel.Files, Icons.Outlined.FolderOpen, onAction) { moreMenu = false }
+                            work?.let { workspace -> appsPath(workspace.urlKey) }?.let { path ->
+                                DropdownMenuItem(
+                                    text = { Text("Apps") },
+                                    leadingIcon = { Icon(Icons.Outlined.Apps, null) },
+                                    onClick = {
+                                        moreMenu = false
+                                        try {
+                                            CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(state.messageLinkBase + path))
+                                        } catch (_: ActivityNotFoundException) {
+                                            Toast.makeText(context, "Install a browser to open Apps.", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                )
+                            }
                             if (work != null) {
                                 DropdownMenuItem(
                                     text = { Text("Organize sections") },

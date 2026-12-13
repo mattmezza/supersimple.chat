@@ -417,6 +417,21 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
                 }
             }
             is ChatAction.Send -> send(action)
+            is ChatAction.SendGif -> change(action.onComplete) { api, workspace ->
+                api.post(route(workspace, action.scope.conversationId) + "/gifs", obj(
+                    "gif" to action.choice.gif.json(), "q" to action.query, "expires" to action.choice.expires,
+                    "signature" to action.choice.signature, "thread" to action.scope.threadId, "nonce" to action.nonce,
+                ))
+                // Delivery has already committed even if the following timeline refresh fails.
+                viewModelScope.launch {
+                    try {
+                        reload(api, workspace, action.scope)
+                    } catch (error: Exception) {
+                        if (error is CancellationException) throw error
+                        if (api === currentApi) connectionError(error)
+                    }
+                }
+            }
             is ChatAction.Edit -> message(action.scope, "edit", obj("id" to action.messageId, "body" to action.body), action.onComplete)
             is ChatAction.Attach -> change(action.onComplete) { api, workspace ->
                 action.files.forEachIndexed { index, file ->
