@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import chat.supersimple.app.chat.ChatAttachment
 import chat.supersimple.app.chat.ChatIconButton
 import chat.supersimple.app.chat.ChatImagePreview
+import chat.supersimple.app.chat.ChatPlayablePreview
 import chat.supersimple.app.chat.ChatSchedulePicker
 import chat.supersimple.app.chat.MentionPayload
 import chat.supersimple.app.chat.MentionTransformation
@@ -95,7 +96,7 @@ internal fun FilesPanel(workspace: Long, api: ChatApi, open: PanelOpen) {
         }
     }
     fun show(file: PanelFile) {
-        if (file.attachment.mimeType.startsWith("image/")) {
+        if (file.attachment.mimeType.substringBefore('/') in listOf("image", "audio", "video")) {
             preview = file
             return
         }
@@ -158,7 +159,11 @@ internal fun FilesPanel(workspace: Long, api: ChatApi, open: PanelOpen) {
         }
     }
     preview?.let { file ->
-        ChatImagePreview(file.attachment, { preview = null }) { download(file) }
+        if (file.attachment.mimeType.startsWith("image/")) {
+            ChatImagePreview(file.attachment, { preview = null }) { download(file) }
+        } else {
+            ChatPlayablePreview(file.attachment, { preview = null }) { download(file) }
+        }
     }
 }
 

@@ -69,6 +69,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -88,6 +89,7 @@ import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 
 internal class ChatDraft {
@@ -103,7 +105,14 @@ internal class ChatDraft {
     var typingCount by mutableIntStateOf(0)
     var sending by mutableStateOf(false)
     var error by mutableStateOf("")
+    var uploadSignature = ""
+    var uploadNonce = ""
+    var scheduleSignature = ""
+    var scheduleNonce = ""
     private var backup by mutableStateOf("")
+    var storeText: (String) -> Unit = {}
+
+    val persistentText: String get() = if (editId > 0 || scheduledId > 0) backup else this.field.text
 
     fun quote(message: ChatMessage) {
         cancelEdit()
@@ -157,6 +166,7 @@ internal class ChatDraft {
         clearQuote()
         files = emptyList()
         error = ""
+        storeText("")
     }
 
     companion object {
@@ -165,7 +175,8 @@ internal class ChatDraft {
                 listOf(
                     it.field.text, it.field.selection.start, it.field.selection.end, it.editId,
                     it.scheduledId, it.scheduledDue, it.quoteId, it.quoteName, it.quoteText,
-                    ArrayList(it.files), it.backup,
+                    ArrayList(it.files), it.backup, it.uploadSignature, it.uploadNonce,
+                    it.scheduleSignature, it.scheduleNonce,
                 )
             },
             restore = { saved ->
@@ -179,6 +190,10 @@ internal class ChatDraft {
                     quoteText = saved[8] as String
                     files = (saved[9] as? ArrayList<*>)?.filterIsInstance<String>().orEmpty()
                     backup = saved[10] as String
+                    uploadSignature = saved.getOrNull(11) as? String ?: ""
+                    uploadNonce = saved.getOrNull(12) as? String ?: ""
+                    scheduleSignature = saved.getOrNull(13) as? String ?: ""
+                    scheduleNonce = saved.getOrNull(14) as? String ?: ""
                 }
             },
         )
@@ -186,7 +201,37 @@ internal class ChatDraft {
 }
 
 @Composable
-internal fun rememberChatDraft(): ChatDraft = rememberSaveable(saver = ChatDraft.Saver) { ChatDraft() }
+internal fun rememberChatDraft(state: ChatUiState, scope: ChatScope): ChatDraft {
+    val context = LocalContext.current
+    val preferences = remember(context) { context.getSharedPreferences("chat-drafts", Context.MODE_PRIVATE) }
+    val key = "${state.messageLinkBase}:${state.workspace?.id}:${state.me?.id}:${scope.conversationId}:${scope.threadId}"
+    val draft = rememberSaveable(key, saver = ChatDraft.Saver) {
+        ChatDraft().apply {
+            val restored = preferences.getString(key, "").orEmpty()
+            field = TextFieldValue(restored, TextRange(restored.length))
+        }
+    }
+    val write = remember(preferences, key) {
+        { text: String ->
+            if (text != preferences.getString(key, "").orEmpty()) {
+                preferences.edit().apply {
+                    if (text.isEmpty()) remove(key) else putString(key, text)
+                }.apply()
+            }
+        }
+    }
+    DisposableEffect(draft, write) {
+        draft.storeText = write
+        onDispose { write(draft.persistentText) }
+    }
+    LaunchedEffect(draft, write) {
+        snapshotFlow { draft.persistentText }.collectLatest {
+            delay(240)
+            write(it)
+        }
+    }
+    return draft
+}
 
 @Composable
 internal fun ChatComposer(
@@ -212,8 +257,9 @@ internal fun ChatComposer(
     val editing = draft.editId > 0 || draft.scheduledId > 0
     val textReady = draft.field.text.isNotBlank()
     val attachedFiles = if (editing) emptyList() else draft.files
+    val command = !editing && scope.threadId == 0L && SlashCommand.containsMatchIn(draft.field.text.trim())
     val canSend = !draft.sending && (textReady || attachedFiles.isNotEmpty()) &&
-        (state.online || !editing && attachedFiles.isEmpty())
+        (state.online || !editing && attachedFiles.isEmpty() && !command)
     val formatContext: (TextFieldValue) -> Unit = {
         draft.field = it
         focus.requestFocus()
@@ -266,6 +312,11 @@ internal fun ChatComposer(
         if (!canSend) return
         val body = draft.field.text.trim()
         draft.error = ""
+        val bodyLimit = if (attachedFiles.isNotEmpty()) 3500 else DraftLimit
+        if (body.toByteArray(Charsets.UTF_8).size > bodyLimit) {
+            draft.error = if (attachedFiles.isNotEmpty()) "Shorten the caption, then try again." else "Shorten the message, then try again."
+            return
+        }
         action(ChatAction.Typing(scope, false))
         when {
             draft.editId > 0 -> {
@@ -278,14 +329,25 @@ internal fun ChatComposer(
             }
             attachedFiles.isNotEmpty() -> {
                 draft.sending = true
-                action(ChatAction.Attach(scope, attachedFiles.map(Uri::parse), body, draft.quoteId, complete {
-                    attachedFiles.forEach { releaseAttachment(context, Uri.parse(it)) }
-                    draft.clear()
-                }))
+                val signature = submissionSignature("${draft.quoteId}\n$body\n${attachedFiles.joinToString("\n")}")
+                if (signature != draft.uploadSignature) {
+                    draft.uploadSignature = signature
+                    draft.uploadNonce = UUID.randomUUID().toString()
+                }
+                action(ChatAction.Attach(
+                    scope, attachedFiles.map(Uri::parse), body, draft.quoteId,
+                    onComplete = complete {
+                        attachedFiles.forEach { releaseAttachment(context, Uri.parse(it)) }
+                        draft.clear()
+                        draft.uploadSignature = ""
+                        draft.uploadNonce = ""
+                    },
+                    nonces = attachedFiles.indices.map { "${draft.uploadNonce}-$it" },
+                ))
             }
             else -> {
-                action(ChatAction.Send(scope, body, draft.quoteId))
-                draft.clear()
+                draft.sending = true
+                action(ChatAction.Send(scope, body, draft.quoteId, complete(draft::clear)))
             }
         }
     }
@@ -297,7 +359,22 @@ internal fun ChatComposer(
             return
         }
         draft.sending = true
-        action(ChatAction.Schedule(scope, draft.field.text.trim(), due, draft.quoteId, complete(draft::clear)))
+        val body = draft.field.text.trim()
+        if (body.toByteArray(Charsets.UTF_8).size > DraftLimit) {
+            draft.sending = false
+            draft.error = "Shorten the message, then try again."
+            return
+        }
+        val signature = submissionSignature("${draft.quoteId}\n$due\n$body")
+        if (signature != draft.scheduleSignature) {
+            draft.scheduleSignature = signature
+            draft.scheduleNonce = UUID.randomUUID().toString()
+        }
+        action(ChatAction.Schedule(scope, body, due, draft.quoteId, complete {
+            draft.clear()
+            draft.scheduleSignature = ""
+            draft.scheduleNonce = ""
+        }, draft.scheduleNonce))
     }
 
     LaunchedEffect(draft.focusCount) {
@@ -549,6 +626,12 @@ internal fun ChatComposer(
                 color = colors.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
             )
+            if (!state.online && command) Text(
+                "Reconnect to run this command.",
+                Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                color = colors.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
     }
     if (emoji) {
@@ -630,3 +713,7 @@ private fun releaseAttachment(context: Context, uri: Uri) {
 }
 
 private const val DraftLimit = 32000
+private val SlashCommand = Regex("""^/[a-z0-9][a-z0-9_-]{0,79}(?:\s|$)""")
+
+private fun submissionSignature(value: String): String = java.security.MessageDigest.getInstance("SHA-256")
+    .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }

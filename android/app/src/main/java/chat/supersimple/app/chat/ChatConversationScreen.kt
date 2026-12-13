@@ -76,7 +76,7 @@ internal fun ChatConversationScreen(state: ChatUiState, scope: ChatScope, focus:
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     val zone = ZoneId.systemDefault()
-    val draft = rememberChatDraft()
+    val draft = rememberChatDraft(state, scope)
     val scroll = rememberLazyListState()
     val coroutine = rememberCoroutineScope()
     val action by rememberUpdatedState(onAction)
@@ -290,28 +290,31 @@ internal fun ChatConversationScreen(state: ChatUiState, scope: ChatScope, focus:
                     modifier = Modifier.fillMaxSize(),
                     state = scroll,
                     reverseLayout = true,
+                    verticalArrangement = if (thread) Arrangement.Top else Arrangement.Bottom,
                 ) {
                     items(entries, key = { it.key }) { entry ->
                         when (entry) {
                             is TimelineEntry.Message -> {
-                                ChatMessageRow(
-                                    entry.message, conversation, scope, state, highlighted == entry.message.id,
-                                    entry.parent, onAction,
-                                    onEdit = { if (!draft.sending) draft.edit(it) },
-                                    onQuote = { if (!draft.sending) draft.quote(it) },
-                                )
-                                if (entry.parent) {
-                                    HorizontalDivider(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 5.dp))
-                                    Text(
-                                        when (entry.message.replies) {
-                                            0 -> "No replies yet"
-                                            1 -> "1 reply"
-                                            else -> "${entry.message.replies} replies"
-                                        },
-                                        Modifier.padding(start = 16.dp, top = 5.dp, bottom = 6.dp),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = colors.onSurfaceVariant,
+                                Column(Modifier.fillMaxWidth()) {
+                                    ChatMessageRow(
+                                        entry.message, conversation, scope, state, highlighted == entry.message.id,
+                                        entry.parent, onAction,
+                                        onEdit = { if (!draft.sending) draft.edit(it) },
+                                        onQuote = { if (!draft.sending) draft.quote(it) },
                                     )
+                                    if (entry.parent) {
+                                        HorizontalDivider(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 5.dp))
+                                        Text(
+                                            when (entry.message.replies) {
+                                                0 -> "No replies yet"
+                                                1 -> "1 reply"
+                                                else -> "${entry.message.replies} replies"
+                                            },
+                                            Modifier.padding(start = 16.dp, top = 5.dp, bottom = 6.dp),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = colors.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             }
                             is TimelineEntry.Date -> {

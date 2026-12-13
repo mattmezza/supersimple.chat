@@ -31,7 +31,7 @@ fun ChatScreen(state: ChatUiState, onAction: (ChatAction) -> Unit) {
     val action = rememberUpdatedState(onAction)
     val saved = rememberSaveableStateHolder()
     val snackbar = remember { SnackbarHostState() }
-    val workspaceKey = state.workspace?.id ?: 0
+    val workspaceKey = "${state.messageLinkBase}:${state.me?.id}:${state.workspace?.id}"
     BackHandler(enabled = state.destination != ChatDestination.Home) { onAction(ChatAction.Back) }
     LaunchedEffect(state.notice) {
         if (state.notice.isNotBlank()) {

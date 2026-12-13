@@ -211,7 +211,12 @@ sealed interface ChatAction {
     data class JumpToDate(val scope: ChatScope, val time: Long) : ChatAction
     data class MarkRead(val scope: ChatScope, val messageId: Long) : ChatAction
     data class Typing(val scope: ChatScope, val active: Boolean) : ChatAction
-    data class Send(val scope: ChatScope, val body: String, val quoteId: Long = 0) : ChatAction
+    data class Send(
+        val scope: ChatScope,
+        val body: String,
+        val quoteId: Long = 0,
+        val onComplete: (Boolean) -> Unit = {},
+    ) : ChatAction
     data class Edit(
         val scope: ChatScope,
         val messageId: Long,
@@ -224,6 +229,7 @@ sealed interface ChatAction {
         val caption: String = "",
         val quoteId: Long = 0,
         val onComplete: (Boolean) -> Unit = {},
+        val nonces: List<String> = emptyList(),
     ) : ChatAction
     data class Schedule(
         val scope: ChatScope,
@@ -231,6 +237,7 @@ sealed interface ChatAction {
         val due: Long,
         val quoteId: Long = 0,
         val onComplete: (Boolean) -> Unit = {},
+        val nonce: String = "",
     ) : ChatAction
     data class EditScheduled(
         val scope: ChatScope,

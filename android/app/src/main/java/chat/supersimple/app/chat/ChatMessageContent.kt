@@ -79,7 +79,8 @@ internal fun ChatMessageBody(message: ChatMessage, openProfile: (Long) -> Unit) 
         return
     }
     val content = remember(message.bodyHtml, color, background, uriHandler) {
-        val html = HtmlMention.replace(message.bodyHtml) { "<a href=\"chat-user:${it.groupValues[1]}\">${it.groupValues[2]}</a>" }
+        val mentions = HtmlMention.replace(message.bodyHtml) { "<a href=\"chat-user:${it.groupValues[1]}\">${it.groupValues[2]}</a>" }
+        val html = numberListItems(mentions)
         val readableHtml = HtmlCodeBlock.replace(html) { match ->
             val preservesWhitespace = match.groupValues[1].replace(" ", "&nbsp;")
                 .replace("\t", "&nbsp;&nbsp;&nbsp;&nbsp;").replace("\n", "<br>")
@@ -157,6 +158,35 @@ internal fun webLink(value: String): Boolean {
 internal val MentionPayload = Regex("""@\[(.*?)]\((?:user|group):\d+\)""")
 private val HtmlMention = Regex("""<button[^>]*\bdata-user="(\d+)"[^>]*>(.*?)</button>""", RegexOption.DOT_MATCHES_ALL)
 private val HtmlCodeBlock = Regex("""<pre>\s*<code(?:\s[^>]*)?>(.*?)</code>\s*</pre>""", RegexOption.DOT_MATCHES_ALL)
+private val HtmlListTag = Regex("""<(/?)(ol|ul|li)(?: start="(\d+)")?>""")
+
+private fun numberListItems(html: String): String {
+    val lists = mutableListOf<Int?>()
+    val items = mutableListOf<Boolean>()
+    return HtmlListTag.replace(html) { tag ->
+        val closing = tag.groupValues[1] == "/"
+        when (tag.groupValues[2]) {
+            "ol", "ul" -> {
+                val ordered = tag.groupValues[2] == "ol"
+                if (closing) lists.removeLastOrNull()
+                else lists.add(if (ordered) tag.groupValues[3].toIntOrNull() ?: 1 else null)
+                if (ordered) "" else tag.value
+            }
+            else -> {
+                if (closing) {
+                    if (items.removeLastOrNull() == true) "</p>" else tag.value
+                } else {
+                    val number = lists.lastOrNull()
+                    items.add(number != null)
+                    if (number == null) tag.value else {
+                        lists[lists.lastIndex] = if (number == Int.MAX_VALUE) number else number + 1
+                        "<p>$number. "
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 internal fun ChatLinkCard(link: ChatLinkPreview) {

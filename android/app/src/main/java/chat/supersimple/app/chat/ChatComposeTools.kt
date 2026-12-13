@@ -34,6 +34,9 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.io.File
 import java.time.DayOfWeek
 import java.time.Instant
@@ -200,6 +203,7 @@ internal fun ChatSchedulePicker(
 internal fun ChatRecordAudioDialog(limit: Long, dismiss: () -> Unit, attach: (File) -> Unit) {
     val context = LocalContext.current
     val currentAttach by rememberUpdatedState(attach)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val session = remember { VoiceCapture(context) }
     var recording by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(false) }
@@ -211,7 +215,20 @@ internal fun ChatRecordAudioDialog(limit: Long, dismiss: () -> Unit, attach: (Fi
         ready = session.stop()
         if (!ready) error = "No audio was captured. Try recording again."
     }
-    DisposableEffect(session) { onDispose { session.dispose() } }
+    DisposableEffect(session, lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                if (recording) stop()
+                session.stopPlaying()
+                playing = false
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            session.dispose()
+        }
+    }
     LaunchedEffect(recording) {
         if (recording) {
             val start = SystemClock.elapsedRealtime()

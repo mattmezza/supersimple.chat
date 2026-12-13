@@ -77,6 +77,7 @@ internal fun ChatMessageRow(
     var emojiPicker by remember(message.id) { mutableStateOf(false) }
     var deleteConfirm by remember(message.id) { mutableStateOf(false) }
     var imagePreview by remember(message.id) { mutableStateOf<ChatAttachment?>(null) }
+    var mediaPreview by remember(message.id) { mutableStateOf<ChatAttachment?>(null) }
     val pending = message.pendingKey.isNotBlank()
     val isCall = message.systemEvent == "call_started"
     val activeCall = isCall && message.callRoom.isNotBlank() && message.callReady && message.callEnded <= 0
@@ -213,8 +214,11 @@ internal fun ChatMessageRow(
                     ChatAttachmentCard(
                         attachment,
                         onPreview = {
-                            if (attachment.mimeType.startsWith("image/")) imagePreview = attachment
-                            else onAction(ChatAction.Download(attachment))
+                            when {
+                                attachment.mimeType.startsWith("image/") -> imagePreview = attachment
+                                attachment.mimeType.startsWith("audio/") || attachment.mimeType.startsWith("video/") -> mediaPreview = attachment
+                                else -> onAction(ChatAction.Download(attachment))
+                            }
                         },
                         onDownload = { onAction(ChatAction.Download(attachment, open = false)) },
                     )
@@ -375,6 +379,9 @@ internal fun ChatMessageRow(
     }
     imagePreview?.let { attachment ->
         ChatImagePreview(attachment, { imagePreview = null }) { onAction(ChatAction.Download(attachment, open = false)) }
+    }
+    mediaPreview?.let { attachment ->
+        ChatPlayablePreview(attachment, { mediaPreview = null }) { onAction(ChatAction.Download(attachment, open = false)) }
     }
 }
 
