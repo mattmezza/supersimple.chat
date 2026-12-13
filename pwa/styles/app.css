@@ -1123,6 +1123,7 @@ a {
 .klipy-message { margin: .35rem 0; }
 .klipy-message img { display: block; width: auto; height: auto; max-width: min(100%, 22rem); max-height: 18rem; border-radius: .5rem; }
 .klipy-message figcaption { margin-top: .25rem; color: var(--muted); font-size: .75rem; }
+.klipy-message figcaption small { font-size: .6875rem; }
 .message-body a {
   color: var(--brand-ink);
   text-underline-offset: 2px;

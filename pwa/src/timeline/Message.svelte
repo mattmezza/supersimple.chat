@@ -70,10 +70,8 @@
       <div class="message-body" data-source={m.body}>
         {#if m.gif}
           <figure class="klipy-message">
-            <a href={m.gif.url} target="_blank" rel="noopener noreferrer" aria-label="Open GIF">
-              <img src={m.gif.url} width={m.gif.width} height={m.gif.height} alt={m.gif.title || "GIF from KLIPY"} loading="lazy" referrerpolicy="no-referrer">
-            </a>
-            <figcaption>{m.gif.credit ? `${m.gif.credit} · Powered by KLIPY` : "Powered by KLIPY"}</figcaption>
+            <img src={m.gif.url} width={m.gif.width} height={m.gif.height} alt={m.gif.title || "GIF from KLIPY"} loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>{#if m.gif.credit}{m.gif.credit} <span aria-hidden="true">·</span> {/if}<small>Powered by KLIPY</small></figcaption>
           </figure>
         {:else if recording}Saved by {m.name}{:else if conversion}New members can see the conversation’s history.{:else if channelNotice || membershipNotice}{m.body}{:else}{@html m.body_html}{/if}
       </div>

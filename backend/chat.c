@@ -884,11 +884,11 @@ static Json *message_gif(Json *message)
 static void gif_markup(Buffer *b, Json *gif)
 {
     const char *url=str(gif,"url"), *title=str(gif,"title"), *credit=str(gif,"credit");
-    bare_html_format(b,"<figure class=\"klipy-message\"><a href=\"%s\" target=\"_blank\" rel=\"noopener noreferrer\" aria-label=\"Open GIF\">"
-        "<img src=\"%s\" width=\"%lld\" height=\"%lld\" alt=\"%s\" loading=\"lazy\" referrerpolicy=\"no-referrer\"></a>"
-        "<figcaption>",url,url,val(gif,"width"),val(gif,"height"),*title ? title : "GIF from KLIPY");
-    if (*credit) bare_html_format(b,"%s · ",credit);
-    bare_html_format(b,"Powered by KLIPY</figcaption></figure>");
+    bare_html_format(b,"<figure class=\"klipy-message\">"
+        "<img src=\"%s\" width=\"%lld\" height=\"%lld\" alt=\"%s\" loading=\"lazy\" referrerpolicy=\"no-referrer\">"
+        "<figcaption>",url,val(gif,"width"),val(gif,"height"),*title ? title : "GIF from KLIPY");
+    if (*credit) bare_html_format(b,"%s <span aria-hidden=\"true\">·</span> ",credit);
+    bare_html_format(b,"<small>Powered by KLIPY</small></figcaption></figure>");
 }
 
 /* m carries its page-wide "reactions", "files" and "links" rows (see page_rows). */

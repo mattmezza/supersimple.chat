@@ -17,7 +17,7 @@ import { loadAttachmentImages } from "../timeline/image-preview.js";
 import { bindSlashCommands, isSlashCommand, watchSlashReplies } from "./slash-commands.js";
 
 export function startWorkspace({
-  update, updateMini, createPanels, mountRecent, mountPending, mountThread, mountAttachment, mountGifPicker,
+  update, updateMini, createPanels, mountRecent, mountPending, mountThread, mountAttachment, mountGifPicker, mountGifPreview,
   mountScheduleFields, mountPopup, mountPromptFields, mountNotice, mountPlaceholder, dayDivider,
   timelineFragment, reactionFragment, navigateUpdate,
 }) {
@@ -899,6 +899,7 @@ function showChat() {
 }
 function showPanel(nav, content, { history: updateHistory = true, params } = {}) {
   clearEmpty();
+  closeGif?.(false);
   const previous = clearDM();
   if (previous !== undefined) resetConversation(previous);
   ++viewEpoch;
@@ -946,7 +947,7 @@ function resetConversation(id) {
   channelDetails = null;
   update({ channel: null, timezone: "", details: null, commandReply: "", anchored: false, typing: "", timelineLoading: false, resourcesLoading: false });
   closeMessageMenu();
-  closeGifPicker?.();
+  closeGif?.(false);
   setGifButton(composer.form,false);
   disposeThread();
   panels.clearDetails();
@@ -1511,42 +1512,47 @@ async function afterWrite(channel = state.channel) {
   await loadTimeline({ scroll: true });
   if (state.thread) await loadTimeline({ section: state.thread });
 }
-let closeGifPicker;
+let closeGif;
 function setGifButton(form, visible) {
   const button = $("[data-do=pick-gif]",form);
   if (button) button.hidden = !visible;
 }
 function pickGif(trigger) {
-  if (!trigger.hidden) openGifPicker(trigger.form, "", trigger);
+  if (!trigger.hidden) openGif(trigger.form, "", trigger);
 }
-function openGifPicker(form, initialQuery, trigger) {
-  if (closeGifPicker || form.hasAttribute("data-scheduled-edit")) return;
+function openGif(form, initialQuery, trigger, preview = false) {
+  if (form.hasAttribute("data-scheduled-edit")) return;
   if (!navigator.onLine) return toast("Reconnect to search GIFs.");
   const { channel, workspace, thread } = composerInfo(form);
   if (!channel) return;
   if (form === composer.form && state.editing) return toast("Finish editing before sending a GIF.");
+  closeGif?.(false);
   const route = path(channel,workspace) + "/gifs";
   const selections = new WeakMap();
-  const close = mountGifPicker({
+  const props = {
     initialQuery,
     load: (q, page, signal) => api(`${route}?${new URLSearchParams({ q, page })}`, undefined, { signal }),
     send: async (choice, q) => {
       const target = composerInfo(form);
       if (!form.isConnected || workspace !== target.workspace || channel !== target.channel || thread !== target.thread)
         throw Error("This conversation is unavailable.");
+      if (form.hasAttribute("data-scheduled-edit") || (form === composer.form && state.editing))
+        throw Error("Finish editing before sending a GIF.");
       if (!selections.has(choice)) selections.set(choice,nonce());
       await api(route,{ gif: choice.gif, q, expires: choice.expires, signature: choice.signature,
         thread, nonce: selections.get(choice) });
       const refresh = composerScopes.get(form)?.refresh || (() => afterWrite(channel));
       Promise.resolve().then(refresh).catch(showError);
     },
-    close: () => closeGifPicker?.(),
-  });
-  closeGifPicker = () => {
-    closeGifPicker = undefined;
-    close();
-    if (trigger.isConnected) trigger.focus({ preventScroll: true });
+    close: () => { if (closeGif === dismiss) dismiss(); },
   };
+  const dismiss = (focus = true) => {
+    closeGif = undefined;
+    close();
+    if (focus && trigger.isConnected) trigger.focus({ preventScroll: true });
+  };
+  const close = preview ? mountGifPreview($("#gif-command-preview"), props) : mountGifPicker(props);
+  closeGif = dismiss;
 }
 async function upload(file, options = {}) {
   if (!file?.size) return;
@@ -1768,16 +1774,21 @@ $("#composer").addEventListener("submit", async (event) => {
       const active = () => selectedGeneration === generation && route === path() && conversationVisible();
       if (!active() || !sameConversation()) return;
       if (!result.handled) throw Error("This slash command is unavailable in this conversation.");
+      closeGif?.(false);
       update({ commandReply: result.text || "" });
       if (composer.value === source && !state.editing) finish();
+      if (typeof result.gif_query === "string") {
+        if (draft) await finishDM(draft, current.channel);
+        if (route === path() && conversationVisible() && (draft || active()))
+          openGif(form, result.gif_query, markupInput(composer), true);
+        return;
+      }
       if (result.receipt) watchSlashReplies(api, route, result.receipt, active, replies => {
         const previous = $("#command-reply:not([hidden]) p")?.textContent;
         update({ commandReply: [previous, ...replies].filter(Boolean).join("\n\n") });
       });
       await afterWrite(current.channel);
       await finishDM(draft, current.channel);
-      if (typeof result.gif_query === "string" && state.channel === current.channel && state.workspace === current.workspace)
-        openGifPicker(form, result.gif_query, composer);
       return;
     }
     if (current.id) {

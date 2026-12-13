@@ -117,6 +117,10 @@ static void klipy_flows(app_state *state)
     assert(bare_test_request(&app,&input,&answer)==BARE_OK && answer.code==200);
     assert(contains(answer.body,"\"gifs\":0") && contains(answer.body,"approved-slug"));
     bare_test_response_destroy(&answer);
+    input.target="/w/1/c/1/timeline?read=0";
+    assert(bare_test_request(&app,&input,&answer)==BARE_OK && answer.code==200);
+    assert(contains(answer.body,"<figure class=\"klipy-message\"><img src=") && !contains(answer.body,"href=\"https://static1.klipy.com/"));
+    bare_test_response_destroy(&answer);
     assert(run_sql(db,"DELETE FROM messages WHERE nonce='test-gif-nonce';", ""));
     assert(run_sql(db,"DELETE FROM official_app_installations WHERE workspace_id=1 AND app_key='gifs'", ""));
     assert(run_sql(db,"DELETE FROM sessions WHERE token IN (?,?)","ss",ticket.digest,second.digest));

@@ -11,6 +11,7 @@ import Popup from "./Popup.svelte";
 import PromptFields from "./PromptFields.svelte";
 import Attachment from "./Attachment.svelte";
 import GifPicker from "./GifPicker.svelte";
+import GifPreview from "./GifPreview.svelte";
 import PendingMessage from "./PendingMessage.svelte";
 import Recent from "./Recent.svelte";
 import ScheduleFields from "./ScheduleFields.svelte";
@@ -88,4 +89,5 @@ startWorkspace({
   dayDivider,
   mountAttachment: (target, props) => view(target, Attachment, props),
   mountGifPicker: (props) => view(document.body, GifPicker, props),
+  mountGifPreview: (target, props) => view(target, GifPreview, props),
 });

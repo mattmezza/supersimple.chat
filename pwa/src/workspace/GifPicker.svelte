@@ -1,7 +1,7 @@
 <script>
   import { onMount, tick } from "svelte";
 
-  let { initialQuery = "", load, send, close } = $props();
+  let { initialQuery = "", load, send, close, confirmLabel = "Send GIF" } = $props();
   let dialog, search;
   let query = $state("");
   let items = $state([]);
@@ -117,7 +117,7 @@
       <small>Powered by KLIPY</small>
       {#if selected}
         <button type="button" class="secondary" onclick={dismissSelection} disabled={sending}>Back</button>
-        <button type="button" class="primary" onclick={share} disabled={sending}>{sending ? "Sending…" : "Send GIF"}</button>
+        <button type="button" class="primary" onclick={share} disabled={sending}>{sending && confirmLabel === "Send GIF" ? "Sending…" : confirmLabel}</button>
       {/if}
     </footer>
   </div>
@@ -136,5 +136,5 @@
   .chosen-gif img { max-width: 100%; max-height: min(42vh, 21rem); border-radius: .45rem; }
   .gif-error { color: var(--danger); }
   .gif-footer { display: flex; align-items: center; gap: .5rem; }
-  .gif-footer small { margin-right: auto; }
+  .gif-footer small { margin-inline-end: auto; color: var(--muted); font-size: .6875rem; }
 </style>

@@ -4,6 +4,8 @@ import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,9 +36,15 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import chat.supersimple.app.ChatApplication
 import chat.supersimple.app.data.gifChoices
@@ -46,6 +54,102 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import java.util.UUID
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ChatGifPreview(
+    workspace: Long,
+    scope: ChatScope,
+    initialQuery: String,
+    onDismiss: () -> Unit,
+    onAction: (ChatAction) -> Unit,
+) {
+    val app = LocalContext.current.applicationContext as ChatApplication
+    val api = app.api.value
+    val term = initialQuery.trim()
+    var choices by remember { mutableStateOf(emptyList<ChatGifChoice>()) }
+    var selection by remember { mutableStateOf<ChatGifChoice?>(null) }
+    var selectedQuery by remember { mutableStateOf(term) }
+    var request by remember { mutableIntStateOf(0) }
+    var busy by remember { mutableStateOf(true) }
+    var picker by remember { mutableStateOf(false) }
+    var sending by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    val nonces = remember { mutableMapOf<ChatGifChoice, String>() }
+
+    fun randomize() {
+        val pool = choices.filter { it.gif.slug != selection?.gif?.slug }.ifEmpty { choices }
+        selection = pool.randomOrNull()
+        selectedQuery = term
+        error = ""
+    }
+
+    LaunchedEffect(api, workspace, scope, request) {
+        busy = true
+        error = ""
+        try {
+            choices = api.get("/w/$workspace/c/${scope.conversationId}/gifs?q=${Uri.encode(term)}&page=1").gifChoices()
+            randomize()
+        } catch (failure: Exception) {
+            if (failure is CancellationException) throw failure
+            error = failure.message ?: "Couldn’t load GIFs."
+        } finally {
+            busy = false
+        }
+    }
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Only visible to you", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val selected = selection
+            if (selected != null) {
+                KlipyImage(selected.gif.url, selected.gif.title.ifBlank { "GIF from KLIPY" },
+                    Modifier.widthIn(max = 240.dp).heightIn(max = 136.dp).clip(RoundedCornerShape(6.dp)), ContentScale.Fit)
+                KlipyAttribution(selected.gif.credit)
+            }
+            val status = when {
+                busy -> "Loading GIFs…"
+                error.isNotBlank() -> error
+                selected == null -> "No GIFs found."
+                else -> ""
+            }
+            if (status.isNotEmpty()) Text(status, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = if (error.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (!busy || selected != null) {
+                    TextButton(enabled = !busy && !sending, onClick = {
+                        if (choices.isEmpty() || choices.first().expires <= System.currentTimeMillis() / 1000) {
+                            busy = true
+                            request++
+                        } else randomize()
+                    }) { Text(if (selected == null) "Try again" else "Randomize") }
+                    TextButton({ picker = true }, enabled = !busy && !sending) { Text("Open picker") }
+                }
+                if (selected != null) {
+                    Button(enabled = !busy && !sending, onClick = {
+                        sending = true
+                        error = ""
+                        val nonce = nonces.getOrPut(selected) { UUID.randomUUID().toString() }
+                        onAction(ChatAction.SendGif(scope, selected, selectedQuery, nonce) { sent ->
+                            sending = false
+                            if (sent) onDismiss() else error = "Couldn’t send this GIF. Try again."
+                        })
+                    }) { Text(if (sending) "Sending…" else "Send GIF") }
+                }
+                TextButton(onDismiss, enabled = !sending) { Text("Cancel") }
+            }
+        }
+    }
+    if (picker) ChatGifPicker(workspace, scope, selectedQuery, { picker = false }, onAction) { choice, query ->
+        selection = choice
+        selectedQuery = query
+        error = ""
+    }
+}
+
 @Composable
 internal fun ChatGifPicker(
     workspace: Long,
@@ -53,6 +157,7 @@ internal fun ChatGifPicker(
     initialQuery: String,
     onDismiss: () -> Unit,
     onAction: (ChatAction) -> Unit,
+    onChoose: ((ChatGifChoice, String) -> Unit)? = null,
 ) {
     val app = LocalContext.current.applicationContext as ChatApplication
     val api = app.api.value
@@ -148,17 +253,22 @@ internal fun ChatGifPicker(
                     selected == null && next > 0 -> TextButton({ page = next }) { Text("Load more GIFs") }
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Powered by KLIPY", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
+                    KlipyAttribution(modifier = Modifier.weight(1f))
                     if (selected != null) {
                         TextButton({ selection = null }, enabled = !sending) { Text("Back") }
                         Button(enabled = !sending, onClick = {
-                            sending = true
-                            error = ""
-                            onAction(ChatAction.SendGif(scope, selected, loadedQuery, nonce) { sent ->
-                                sending = false
-                                if (sent) onDismiss() else error = "Couldn’t send this GIF. Try again."
-                            })
-                        }) { Text(if (sending) "Sending…" else "Send GIF") }
+                            if (onChoose != null) {
+                                onChoose(selected, loadedQuery)
+                                onDismiss()
+                            } else {
+                                sending = true
+                                error = ""
+                                onAction(ChatAction.SendGif(scope, selected, loadedQuery, nonce) { sent ->
+                                    sending = false
+                                    if (sent) onDismiss() else error = "Couldn’t send this GIF. Try again."
+                                })
+                            }
+                        }) { Text(if (sending) "Sending…" else if (onChoose != null) "Use GIF" else "Send GIF") }
                     }
                 }
             }
@@ -168,18 +278,22 @@ internal fun ChatGifPicker(
 
 @Composable
 internal fun ChatGifCard(gif: ChatGif, preview: Boolean) {
-    val browser = LocalUriHandler.current
-    val open = { runCatching { browser.openUri(gif.url) }; Unit }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (preview) {
             val aspect = (gif.width.toFloat() / gif.height.coerceAtLeast(1)).coerceIn(.65f, 2.5f)
-            KlipyImage(gif.url, gif.title.ifBlank { "Open GIF" },
-                Modifier.widthIn(max = 256.dp).fillMaxWidth().aspectRatio(aspect).clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = open), ContentScale.Fit)
-        } else TextButton(open) { Text(gif.title.ifBlank { "Open GIF" }) }
-        val attribution = if (gif.credit.isBlank()) "Powered by KLIPY" else "${gif.credit} · Powered by KLIPY"
-        Text(attribution, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            KlipyImage(gif.url, gif.title.ifBlank { "GIF from KLIPY" },
+                Modifier.widthIn(max = 256.dp).fillMaxWidth().aspectRatio(aspect).clip(RoundedCornerShape(8.dp)), ContentScale.Fit)
+        } else Text(gif.title.ifBlank { "GIF from KLIPY" }, style = MaterialTheme.typography.bodyMedium)
+        KlipyAttribution(gif.credit)
     }
+}
+
+@Composable
+private fun KlipyAttribution(credit: String = "", modifier: Modifier = Modifier) {
+    Text(buildAnnotatedString {
+        if (credit.isNotBlank()) append("$credit · ")
+        withStyle(SpanStyle(fontSize = 10.sp)) { append("Powered by KLIPY") }
+    }, modifier, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable

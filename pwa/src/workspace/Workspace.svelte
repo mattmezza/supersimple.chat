@@ -291,6 +291,7 @@
                 <div class="command-reply" id="command-reply" role="status" hidden={!$ui.commandReply}><div><strong>Only visible to you</strong><p>{$ui.commandReply || ""}</p></div>
                     <button class="icon-button" type="button" data-do="dismiss-command" aria-label="Dismiss command reply"><i class="icon i-x" aria-hidden="true"></i></button>
                 </div>
+                <div id="gif-command-preview"></div>
                 <p class="typing-notice" id="conversation-typing" role="status" hidden={!$ui.typing}>{$ui.typing || ""}</p>
                 <form id="composer" class="composer" inert={Boolean(compose && !compose.ready)}>
                     <div id="composer-context" class="composer-context" hidden={!$ui.quote && !$ui.editing}>

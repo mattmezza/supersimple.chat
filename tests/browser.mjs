@@ -2635,15 +2635,68 @@ with sqlite3.connect(sys.argv[1]) as db:
     await gifApp.getByRole('button',{name:'Install and enable',exact:true}).click();
     await gifApp.getByText('Enabled in this channel',{exact:true}).waitFor(timeout);
     await owner.getByRole('button',{name:'Back to channel',exact:true}).click();
-    await owner.route('**/gifs?*',route=>route.fulfill({json:{items:[],next:0}}));
-    const gifRequest=owner.waitForRequest(request=>new URL(request.url()).searchParams.get('q')==='nice work' &&
-        new URL(request.url()).pathname.endsWith('/gifs'));
-    await post(owner,'/gif nice work');
-    await gifRequest;
+    const gifChoice=(slug,title)=>{
+        const url=`https://static.klipy.com/${slug}.gif`;
+        return {gif:{slug,url,title,credit:'Fixture artist',width:120,height:90},preview:url,
+            expires:Math.floor(Date.now()/1000)+1800,signature:'a'.repeat(64)};
+    };
+    const gifChoices=[gifChoice('applause','Applause'),gifChoice('high-five','High five')];
+    const selectedGif=gifChoice('celebration','Celebration GIF');
+    const gifSends=[];
+    await owner.route('https://static.klipy.com/**',route=>route.fulfill({
+        contentType:'image/gif',body:Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64'),
+    }));
+    await owner.route('**/gifs?*',route=>{
+        const q=new URL(route.request().url()).searchParams.get('q');
+        const items=q==='celebration' ? [selectedGif] : q==='no matches' ? [] : gifChoices;
+        return route.fulfill({json:{items,next:0}});
+    });
+    await owner.route('**/gifs',route=>{
+        assert.equal(route.request().method(),'POST');
+        gifSends.push(route.request().postDataJSON());
+        return route.fulfill({status:201,json:{id:1}});
+    });
+    const gifPreview=owner.getByRole('region',{name:'GIF preview'});
     const gifPicker=owner.getByRole('dialog',{name:'GIF picker'});
+    await post(owner,'/gif nice work');
+    await gifPreview.getByRole('img').waitFor(timeout);
+    assert.equal(await gifPicker.count(),0);
+    assert.equal(await gifPreview.locator('a').count(),0);
+    assert.equal(await gifPreview.getByText('Only visible to you').isVisible(),true);
+    const firstGif=await gifPreview.getByRole('img').getAttribute('alt');
+    assert.ok(gifChoices.some(choice=>choice.gif.title===firstGif));
+    await gifPreview.getByRole('button',{name:'Randomize'}).click();
+    assert.notEqual(await gifPreview.getByRole('img').getAttribute('alt'),firstGif);
+    assert.equal(await owner.locator('#timeline .klipy-message').count(),0);
+
+    await gifPreview.getByRole('button',{name:'Open picker'}).click();
     assert.equal(await gifPicker.getByRole('searchbox').inputValue(),'nice work');
     await gifPicker.getByRole('button',{name:'Close GIF picker'}).click();
+    await gifPreview.getByRole('button',{name:'Cancel'}).click();
+    await gifPreview.waitFor({state:'hidden',...timeout});
+    assert.deepEqual(gifSends,[]);
+
+    await post(owner,'/gif');
+    await gifPreview.getByRole('img').waitFor(timeout);
+    await gifPreview.getByRole('button',{name:'Open picker'}).click();
+    await gifPicker.getByRole('searchbox').fill('celebration');
+    await gifPicker.getByRole('button',{name:'Celebration GIF'}).click();
+    await gifPicker.getByRole('button',{name:'Use GIF'}).click();
+    await gifPreview.getByRole('img',{name:'Celebration GIF'}).waitFor(timeout);
+    assert.deepEqual(gifSends,[]);
+    await gifPreview.getByRole('button',{name:'Send GIF'}).click();
+    await gifPreview.waitFor({state:'hidden',...timeout});
+    assert.equal(gifSends.length,1);
+    assert.deepEqual(gifSends[0].gif,selectedGif.gif);
+    assert.equal(gifSends[0].q,'celebration');
+    assert.equal(gifSends[0].signature,selectedGif.signature);
+
+    await post(owner,'/gif no matches');
+    await gifPreview.getByText('No GIFs found.').waitFor(timeout);
+    assert.equal(await gifPicker.count(),0);
+    assert.equal(await gifPreview.getByRole('button',{name:'Send GIF'}).count(),0);
     await post(owner,"/remind me about Anton's msg tomorrow");
+    await gifPreview.waitFor({state:'hidden',...timeout});
     await owner.locator('#command-reply').getByText('09:00',{exact:false}).waitFor(timeout);
     await owner.goto(base+secondHome+'/settings/apps');
     await owner.locator('[data-app="reminders"]').getByText('Enabled by default',{exact:true}).waitFor(timeout);

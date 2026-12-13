@@ -250,7 +250,9 @@ internal fun ChatComposer(
     var formatting by rememberSaveable { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
     var emoji by remember { mutableStateOf(false) }
-    var gifPicker by remember(scope) { mutableStateOf<String?>(null) }
+    val workspaceId = state.workspace?.id ?: 0
+    var gifPicker by remember(workspaceId, scope) { mutableStateOf(false) }
+    var gifPreview by remember(workspaceId, scope) { mutableStateOf<Pair<Int, String>?>(null) }
     var link by remember { mutableStateOf(false) }
     var schedules by remember { mutableStateOf(false) }
     var pickTime by remember { mutableStateOf(false) }
@@ -267,9 +269,12 @@ internal fun ChatComposer(
         draft.field = it
         focus.requestFocus()
     }
-    LaunchedEffect(scope, state.gifQuery) {
-        if (scope.threadId == 0L && state.gifQuery != null) {
-            gifPicker = state.gifQuery
+    LaunchedEffect(workspaceId, scope, state.gifQuery) {
+        val query = state.gifQuery
+        if (scope.threadId == 0L && query != null) {
+            keyboard?.hide()
+            gifPicker = false
+            gifPreview = ((gifPreview?.first ?: 0) + 1) to query
             onAction(ChatAction.DismissGifCommand)
         }
     }
@@ -327,6 +332,7 @@ internal fun ChatComposer(
             return
         }
         action(ChatAction.Typing(scope, false))
+        if (command) gifPreview = null
         when {
             draft.editId > 0 -> {
                 draft.sending = true
@@ -409,6 +415,13 @@ internal fun ChatComposer(
     }
     DisposableEffect(scope) { onDispose { action(ChatAction.Typing(scope, false)) } }
 
+    gifPreview?.let { command ->
+        key(command) {
+            if (!editing) ChatGifPreview(workspaceId, scope, command.second, {
+                if (gifPreview == command) gifPreview = null
+            }, onAction)
+        }
+    }
     val mention = if (composerFocused && !draft.sending) mentionAt(draft.field) else null
     val mentions = if (mention == null) emptyList() else chatMentions(scope, state, mention.value.drop(1))
     if (mentions.isNotEmpty() && mention != null && !draft.sending) {
@@ -600,7 +613,8 @@ internal fun ChatComposer(
                 if (state.timeline.gifs && !editing) {
                     ChatIconButton(Icons.Outlined.GifBox, "Add a GIF", {
                         keyboard?.hide()
-                        gifPicker = ""
+                        gifPreview = null
+                        gifPicker = true
                     }, enabled = state.online && !draft.sending)
                 }
                 Box(Modifier.weight(1f))
@@ -663,8 +677,8 @@ internal fun ChatComposer(
             )
         }
     }
-    gifPicker?.let { query ->
-        ChatGifPicker(state.workspace?.id ?: 0, scope, query, { gifPicker = null }, onAction)
+    if (gifPicker) {
+        ChatGifPicker(workspaceId, scope, "", { gifPicker = false }, onAction)
     }
     if (emoji) {
         ChatEmojiPicker("Choose emoji", { emoji = false }) {
