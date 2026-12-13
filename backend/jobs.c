@@ -310,6 +310,12 @@ static bare_status notification_job(void *context, const bare_job *job, const ba
     dispatch_push(context,time(NULL));
     return BARE_OK;
 }
+static bare_status call_push_job(void *context, const bare_job *job, const bare_worker_control *control)
+{
+    (void)control;
+    dispatch_call_push(context,job->payload);
+    return BARE_OK;
+}
 static bare_status account_mail_job(void *context, const bare_job *job, const bare_worker_control *control)
 {
     (void)control;
@@ -327,6 +333,7 @@ static bare_status digest_mail_job(void *context, const bare_job *job, const bar
 }
 const bare_job_handler chat_job_handlers[] = {
     {"scheduled_message", scheduled_message_job}, {"notification_delivery", notification_job},
+    {"call_push", call_push_job},
     {"account_mail", account_mail_job}, {"invitation_mail", invitation_mail_job}, {"digest_mail", digest_mail_job},
     {"attachment_color", image_preview_job},
     {BARE_WEBHOOK_DELIVERY_JOB, webhook_job},

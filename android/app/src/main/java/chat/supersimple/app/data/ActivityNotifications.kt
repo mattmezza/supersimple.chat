@@ -22,12 +22,18 @@ import androidx.work.WorkerParameters
 import chat.supersimple.app.ChatApplication
 import chat.supersimple.app.MainActivity
 import chat.supersimple.app.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 internal object ActivityNotifications {
     private const val Channel = "chat-activity"
     private const val Work = "chat-activity-poll"
+    private const val ActivityNotification = 37
+    private val refreshLock = Mutex()
 
     fun schedule(context: Context, enabled: Boolean) {
         val manager = WorkManager.getInstance(context)
@@ -45,16 +51,30 @@ internal object ActivityNotifications {
         Build.VERSION.SDK_INT < 33 ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
-    suspend fun refresh(app: ChatApplication, api: ChatApi) {
-        if (!app.storage.notifications || !allowed(app) || !api.hasSession) return
+    fun dismiss(app: ChatApplication) {
+        NotificationManagerCompat.from(app).cancel(ActivityNotification)
+    }
+
+    suspend fun refresh(app: ChatApplication, api: ChatApi) = withContext(Dispatchers.IO) {
+        refreshLock.withLock { checkActivity(app, api) }
+    }
+
+    private suspend fun checkActivity(app: ChatApplication, api: ChatApi) {
+        val binding = api.sessionBinding ?: return
+        fun sameSession() = app.api.value === api && api.sessionBinding == binding && app.storage.boundTo(api.server, binding)
+        if (!app.storage.notifications || !allowed(app) || !sameSession()) return
         val activity = api.get("/activity?data=1&unread=1")
-        if (app.api.value !== api) return
+        if (!sameSession()) return
         val latest = activity.optLong("latest")
         val previous = app.storage.get(api.server, "notificationCursor")?.toLongOrNull()
-        if (latest > (previous ?: 0)) app.storage.put(api.server, "notificationCursor", latest.toString())
-        if (previous == null || latest <= previous || app.foreground ||
-            activity.optLong("snoozed_until") > System.currentTimeMillis() / 1_000L) return
+        if (previous == null || app.foreground || activity.optLong("snoozed_until") > System.currentTimeMillis() / 1_000L) {
+            if (latest > (previous ?: -1)) app.storage.saveAccountValue(api.server, binding, "notificationCursor", latest.toString())
+            return
+        }
+        if (latest <= previous) return
         val me = api.get("/state").optJSONObject("me") ?: return
+        if (!sameSession() || !app.storage.notifications) return
+        if (!app.storage.saveAccountValue(api.server, binding, "notificationCursor", latest.toString())) return
         val preference = me.text("notify", "mentions")
         if (preference == "nothing" || me.optLong("paused_until") > System.currentTimeMillis() / 1_000L) return
         val rows = activity.optJSONArray("rows").objects().filter {
@@ -82,7 +102,7 @@ internal object ActivityNotifications {
             .setContentIntent(target)
             .setAutoCancel(true)
             .build()
-        if (allowed(app)) NotificationManagerCompat.from(app).notify(37, notice)
+        if (!app.foreground && allowed(app) && sameSession()) NotificationManagerCompat.from(app).notify(ActivityNotification, notice)
     }
 }
 

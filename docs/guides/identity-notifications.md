@@ -68,6 +68,7 @@ The workspace switcher shows an unread Activity count next to each workspace wit
 | --- | --- |
 | `SSC_VAPID_KEY_FILE` | Persistent Web Push private key (P-256 PEM). |
 | `SSC_PUSH_SUBJECT` | Sender contact URI such as `mailto:admin@example.com`. |
+| `SSC_UNIFIED_PUSH_ORIGINS` | Comma-separated public HTTPS distributor origins for native Android push. |
 | `SSC_SMTP_URL` | `smtps://smtp.example.com:465` or `smtp://smtp.example.com:587` with mandatory STARTTLS. |
 | `SSC_MAIL_FROM` | Sender address accepted by the mail relay. |
 | `SSC_SMTP_USER`, `SSC_SMTP_PASSWORD` | Credentials if required by the relay. |
@@ -85,6 +86,12 @@ Keep the same key across updates and back it up. Set `SSC_VAPID_KEY_FILE` to the
 On each device, open **Preferences → Notifications**, leave **Send push notifications to subscribed devices** selected, then choose **Enable push here** and grant permission. On iPhone and iPad, add the app to the Home Screen and launch it from there first. To test, put the app in the background and send the recipient a DM from another account. Allow about a minute for the initial delivery. After a successful push, further activity can be batched for 90 seconds. Device permissions and focus settings still apply. [Web Push on iOS and iPadOS](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)
 
 Chrome on Android can show **Reply in thread** on a push notification that previews one message. Sending from the notification uses the signed-in session and posts to the message’s thread. Tap the notification to open Activity on devices that offer only a notification tap. [Chrome notification actions](https://web.dev/articles/push-notifications-display-a-notification)
+
+### Android push
+
+The native app can receive activity alerts and incoming direct-message calls through an installed UnifiedPush distributor. Enable Web Push on the server first, then set `SSC_UNIFIED_PUSH_ORIGINS` to the exact origins used by the distributors you support, for example `https://push.example.com,https://push.example.net:8443`. Use lowercase hostnames and include any explicit port present in the distributor URL. Each endpoint must be reachable from the chat server at a public IP address with a trusted HTTPS certificate. Configure the distributor's final origin, since the server sends directly to it. Pass the variable into the app container if you use Docker, then restart or recreate the app service. [UnifiedPush distributor setup](https://unifiedpush.org/users/distributors/)
+
+On Android, install and configure a supported distributor, then enable **Android notifications** in Super Simple Chat's Preferences and grant Android's notification permission. The app registers a sole installed distributor automatically. Use **Choose push distributor** when you have several. To check delivery, background the app and send a direct message and place a call from another account. Android's scheduled activity checks cover devices without a distributor. Timely incoming call alerts in the background require a working push registration.
 
 ### Email digests
 

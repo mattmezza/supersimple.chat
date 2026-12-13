@@ -303,9 +303,10 @@ void dispatch_push(const app_state *app, Id now)
             highest=number(db,"SELECT coalesce(max(id),?) FROM activity WHERE user_id=?","ii",cursor,user);
         }
         db_end(tx,false);
+        bool native=*str(target,"native_instance");
         if (payload) {
-            status=push_send(str(target,"endpoint"),str(target,"p256dh"),str(target,"auth"),
-                json_object_to_json_string_ext(payload,JSON_C_TO_STRING_PLAIN));
+            const char *notice=native ? "{\"kind\":\"activity\"}" : json_object_to_json_string_ext(payload,JSON_C_TO_STRING_PLAIN);
+            status=push_send(str(target,"endpoint"),str(target,"p256dh"),str(target,"auth"),notice,native);
             json_object_put(payload);
         }
         json_object_put(list);
@@ -315,7 +316,8 @@ void dispatch_push(const app_state *app, Id now)
                 "iii",id,user,now+120);
         } else if (status>=200 && status<300) {
             run_sql(db,"UPDATE push_subscriptions SET last_activity=?,next_attempt=?,failures=0 "
-                "WHERE id=? AND user_id=? AND next_attempt=?","iiiii",highest,now+90,id,user,now+120);
+                "WHERE id=? AND user_id=? AND next_attempt=?","iiiii",highest,
+                now+(native ? 20 : 90),id,user,now+120);
         } else {
             Id failures=val(target,"failures")+1;
             Id backoff=90LL << (failures>6 ? 6 : failures);
@@ -324,6 +326,68 @@ void dispatch_push(const app_state *app, Id now)
             fprintf(stderr,"Super Simple Chat push delivery failed for subscription %lld (HTTP %d)\n",id,status);
         }
         db_end(tx,true);
+    }
+    json_object_put(targets);
+}
+
+void queue_call_push(const Context *c, const char *room)
+{
+    if (!env("CHAT_UNIFIED_PUSH_ORIGINS") || !push_configured()) return;
+    Json *targets=rows(c->db,"SELECT s.id FROM channels ch "
+        "JOIN channel_members cm ON cm.channel_id=ch.id JOIN members m "
+        "ON m.workspace_id=ch.workspace_id AND m.user_id=cm.user_id "
+        "JOIN push_subscriptions s ON s.user_id=cm.user_id AND s.native_instance<>'' "
+        "LEFT JOIN user_preferences p ON p.workspace_id=ch.workspace_id AND p.user_id=cm.user_id "
+        "WHERE ch.id=? AND ch.kind='dm' AND cm.user_id<>? AND coalesce(p.incoming_calls,1)=1",
+        "ii",c->channel,c->actor->id);
+    for (size_t i=0;i<json_object_array_length(targets);i++) {
+        char payload[64];
+        snprintf(payload,sizeof(payload),"%s:%lld",room,val(json_object_array_get_idx(targets,i),"id"));
+        const bare_job_input job={.kind=BARE_STR("call_push"),.payload=bytes(payload),
+            .locale=BARE_STR("en"),.available_at=time(NULL),.max_attempts=1};
+        if (bare_job_enqueue(context_tx(c),&job)!=BARE_OK) break;
+    }
+    json_object_put(targets);
+}
+
+void dispatch_call_push(const app_state *app, const char *payload)
+{
+    const size_t room_length=strspn(payload,"0123456789abcdef");
+    if (room_length!=32 || payload[room_length]!=':') return;
+    char room[33];
+    memcpy(room,payload,room_length);
+    room[room_length]=0;
+    Id id=integer(payload+room_length+1);
+    bare_tx *tx;
+    sqlite3 *db=db_begin(app,false,&tx);
+    if (!db) return;
+    Json *targets=rows(db,"SELECT s.endpoint,s.auth,s.p256dh,ch.workspace_id,r.channel_id,message.created+45 expires "
+        "FROM rooms r JOIN messages message ON message.id=r.message_id JOIN channels ch ON ch.id=r.channel_id "
+        "JOIN push_subscriptions s ON s.id=? AND s.native_instance<>'' "
+        "JOIN members m ON m.workspace_id=ch.workspace_id AND m.user_id=s.user_id "
+        "JOIN channel_members cm ON cm.channel_id=ch.id AND cm.user_id=s.user_id "
+        "LEFT JOIN user_preferences p ON p.workspace_id=ch.workspace_id AND p.user_id=s.user_id "
+        "WHERE r.id=? AND r.ready=1 AND r.ended IS NULL AND ch.kind='dm' AND ch.archived IS NULL "
+        "AND message.created>unixepoch()-45 AND r.host<>s.user_id AND coalesce(p.incoming_calls,1)=1 "
+        "AND NOT EXISTS(SELECT 1 FROM participants mine WHERE mine.room_id=r.id AND mine.peer='u'||s.user_id) "
+        "AND NOT EXISTS(SELECT 1 FROM signals ds WHERE ds.room_id=r.id AND ds.sender='u'||s.user_id AND ds.kind='declined')",
+        "is",id,room);
+    db_end(tx,false);
+    Json *target=json_object_array_get_idx(targets,0);
+    if (target) {
+        Id expires=val(target,"expires");
+        Json *notice=json_object_new_object();
+        add_text(notice,"kind","call");
+        add_int(notice,"workspace",val(target,"workspace_id"));
+        add_int(notice,"channel",val(target,"channel_id"));
+        add_text(notice,"room",room);
+        add_int(notice,"expires",expires);
+        int status=push_send_call(str(target,"endpoint"),str(target,"p256dh"),str(target,"auth"),
+            json_object_to_json_string_ext(notice,JSON_C_TO_STRING_PLAIN),room,expires);
+        json_object_put(notice);
+        if ((status==404 || status==410) && (db=db_begin(app,true,&tx)))
+            db_end(tx,run_sql(db,"DELETE FROM push_subscriptions WHERE id=? AND endpoint=? AND auth=? AND p256dh=?",
+                "isss",id,str(target,"endpoint"),str(target,"auth"),str(target,"p256dh")));
     }
     json_object_put(targets);
 }

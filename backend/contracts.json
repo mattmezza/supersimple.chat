@@ -161,11 +161,12 @@
     "kind": "input",
     "unknown": "ignore",
     "fields": {
-      "endpoint": {"type":"text","max":2048},
+      "endpoint": {"type":"text","max":2048,"required":false},
       "keys": {"type":"object","required":false,"fields":{
         "p256dh": {"type":"text","max":87},
         "auth": {"type":"text","max":22}
       }},
+      "instance": {"type":"text","max":32,"required":false},
       "remove": {"type":"bool","required":false}
     }
   },

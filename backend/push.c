@@ -19,7 +19,23 @@ static bool suffix(const char *host, const char *tail)
     return h>t && !strcmp(host+h-t,tail);
 }
 
-static const char *push_origin(const char *endpoint, char origin[128])
+static bool allowed_distributor(const char *origin)
+{
+    const char *list=getenv("CHAT_UNIFIED_PUSH_ORIGINS");
+    size_t length=strlen(origin);
+    while (list && *list) {
+        const char *end=strchr(list,',');
+        const char *next=end ? end+1 : NULL;
+        if (!end) end=list+strlen(list);
+        while (list<end && (*list==' ' || *list=='\t')) ++list;
+        while (end>list && (end[-1]==' ' || end[-1]=='\t')) --end;
+        if ((size_t)(end-list)==length && !memcmp(origin,list,length)) return true;
+        list=next;
+    }
+    return false;
+}
+
+static const char *push_origin(const char *endpoint, char origin[128], bool native)
 {
     if (strncmp(endpoint,"https://",8) || strlen(endpoint)>2048 || strpbrk(endpoint,"\r\n\t #\\"))
         return NULL;
@@ -28,6 +44,16 @@ static const char *push_origin(const char *endpoint, char origin[128])
     memcpy(origin,endpoint,(size_t)(path-endpoint));
     origin[path-endpoint]=0;
     const char *host=origin+8;
+    if (native) {
+        const char *port=strchr(host,':');
+        size_t host_length=port ? (size_t)(port-host) : strlen(host);
+        if (!host_length || strspn(host,"abcdefghijklmnopqrstuvwxyz0123456789.-")!=host_length ||
+            !memchr(host,'.',host_length) || host[0]=='.' || host[host_length-1]=='.' ||
+            (port && (*(++port)<'1' || *port>'9' || strlen(port)>5 ||
+                      strspn(port,"0123456789")!=strlen(port) || integer(port)>65535)))
+            return NULL;
+        return allowed_distributor(origin) ? path : NULL;
+    }
     if (strspn(host,"abcdefghijklmnopqrstuvwxyz0123456789.-")!=strlen(host)) return NULL;
     return !strcmp(host,"fcm.googleapis.com") || !strcmp(host,"android.googleapis.com") ||
         !strcmp(host,"updates.push.services.mozilla.com") || !strcmp(host,"push.helium.computer") ||
@@ -252,33 +278,52 @@ static bool vapid(const char *origin, char out[800])
     return made;
 }
 
-static int send_push(const char *endpoint, const char *p256dh, const char *auth, const char *body, bool test)
+static int send_push(const char *endpoint, const char *p256dh, const char *auth, const char *body,
+                     bool native, const char *ttl, const char *urgency, const char *topic)
 {
     char origin[128], authorization[800];
-    const char *target=push_origin(endpoint,origin);
+    const char *target=push_origin(endpoint,origin,native);
     if (!target) return 410;
     unsigned char payload[1536];
     size_t n=encrypt_payload(body,p256dh,auth,payload);
     if (!n || !vapid(origin,authorization)) return 0;
+    const bare_header headers[]={
+        {"Authorization",authorization},{"TTL",ttl},{"Urgency",urgency},{"Topic",topic},
+        {"Content-Type","application/octet-stream"},{"Content-Encoding","aes128gcm"}
+    };
+    char response[8192];
+    if (native) {
+        /* Check the resolved address at socket creation. POST never follows redirects. */
+        const bare_public_request request={.method=BARE_POST,.url=endpoint,.require_https=true,
+            .any_port=true,.headers=headers,.header_count=6,.body={(const char *)payload,n},
+            .buffer=response,.max_bytes=sizeof(response),.connect_ms=1000,.timeout_ms=2200};
+        bare_public_response result;
+        bare_status status=bare_public_fetch(&request,&result);
+        return status==BARE_OK ? result.status : status==BARE_FORBIDDEN ? 410 : 0;
+    }
     const bare_http_options options={.origin=origin,.timeout_ms=2400,.max_response=8192};
     bare_http_client client;
     if (bare_curl_http(&options,&client)!=BARE_OK) return 0;
-    const bare_header headers[]={
-        {"Authorization",authorization},{"TTL",test ? "60" : "900"},{"Urgency",test ? "high" : "normal"},
-        {"Topic",test ? "ChatTest" : "ChatActivity"},
-        {"Content-Type","application/octet-stream"},{"Content-Encoding","aes128gcm"}
-    };
     const bare_http_call call={.method=BARE_POST,.target=target,.headers=headers,.header_count=6,
         .body={(const char *)payload,n}};
-    char response[8192];
     bare_http_buffers buffers={.body=response,.body_capacity=sizeof(response)};
     bare_http_result result;
     return bare_http_send(&client,NULL,&call,buffers,&result)==BARE_OK ? result.status : 0;
 }
 
-int push_send(const char *endpoint, const char *p256dh, const char *auth, const char *body)
+int push_send(const char *endpoint, const char *p256dh, const char *auth, const char *body, bool native)
 {
-    return send_push(endpoint,p256dh,auth,body,false);
+    return send_push(endpoint,p256dh,auth,body,native,"900","normal","ChatActivity");
+}
+
+int push_send_call(const char *endpoint, const char *p256dh, const char *auth, const char *body,
+                   const char *room, Id expires)
+{
+    Id remaining=expires-(Id)time(NULL);
+    if (remaining<=0 || remaining>45) return 0;
+    char ttl[4];
+    snprintf(ttl,sizeof(ttl),"%d",(int)remaining);
+    return send_push(endpoint,p256dh,auth,body,true,ttl,"high",room);
 }
 
 bare_response *push_settings(bare_request *r)
@@ -298,25 +343,37 @@ bare_response *push_settings(bare_request *r)
         pthread_mutex_unlock(&vapid_lock);
         Json *out=json_object_new_object();
         add_text(out,"key",text);
+        const char *distributors=getenv("CHAT_UNIFIED_PUSH_ORIGINS");
+        if (*text && distributors && *distributors) add(out,"unified_push",json_object_new_boolean(true));
         return reply(r,out,200);
     }
     const char *endpoint=request_string(r,p.endpoint), *p256dh=request_string(r,p.keys.p256dh),
-               *auth=request_string(r,p.keys.auth);
+               *auth=request_string(r,p.keys.auth), *instance=request_string(r,p.instance);
+    bool native=*instance;
+    if ((!native && !*endpoint) || (native && (strlen(instance)!=32 || strspn(instance,"0123456789abcdef")!=32))) {
+        context_close(&c);
+        return problem(r,422,"This device’s push subscription could not be saved.");
+    }
     char origin[128];
     unsigned char pub[65], token[16];
     Id user=c.actor->id;
     bool saved=false;
-    if (p.remove)
-        saved=run_sql(c.db,"DELETE FROM push_subscriptions WHERE user_id=? AND endpoint=?","is",user,endpoint);
-    else if (push_origin(endpoint,origin) && unbase(p256dh,pub,65) && pub[0]==4 && unbase(auth,token,16) &&
-        number(c.db,"SELECT count(*) FROM push_subscriptions WHERE user_id=?","i",user)<32) {
+    if (p.remove) {
+        saved=native ? run_sql(c.db,"DELETE FROM push_subscriptions WHERE user_id=? AND native_instance=?","is",user,instance)
+            : run_sql(c.db,"DELETE FROM push_subscriptions WHERE user_id=? AND endpoint=? AND native_instance=''","is",user,endpoint);
+    } else if (push_origin(endpoint,origin,native) && unbase(p256dh,pub,65) && pub[0]==4 && unbase(auth,token,16) &&
+        number(c.db,"SELECT count(*) FROM push_subscriptions WHERE user_id=? AND (?2='' OR native_instance<>?2)",
+               "is",user,instance)<32) {
         EVP_PKEY *peer=peer_key(pub);
-        if (peer)
-            saved=run_sql(c.db,"INSERT INTO push_subscriptions(user_id,endpoint,p256dh,auth,last_activity) "
-                "VALUES(?1,?2,?3,?4,coalesce((SELECT max(id) FROM activity WHERE user_id=?1),0)) "
+        if (peer && (!native || run_sql(c.db,"DELETE FROM push_subscriptions "
+                    "WHERE user_id=? AND native_instance=? AND endpoint<>?","iss",user,instance,endpoint)))
+            saved=run_sql(c.db,"INSERT INTO push_subscriptions(user_id,endpoint,p256dh,auth,last_activity,native_instance) "
+                "VALUES(?1,?2,?3,?4,coalesce((SELECT max(id) FROM activity WHERE user_id=?1),0),?5) "
                 "ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id,p256dh=excluded.p256dh,auth=excluded.auth,"
                 "last_activity=CASE WHEN user_id=excluded.user_id THEN last_activity ELSE excluded.last_activity END,"
-                "failures=0,next_attempt=0","isss",user,endpoint,p256dh,auth);
+                "failures=0,next_attempt=0 WHERE (native_instance='' AND excluded.native_instance='') OR "
+                "(user_id=excluded.user_id AND native_instance=excluded.native_instance)",
+                "issss",user,endpoint,p256dh,auth,instance) && sqlite3_changes(c.db);
         EVP_PKEY_free(peer);
     }
     saved=saved && context_commit(&c);
@@ -332,7 +389,7 @@ bare_response *push_test(bare_request *r)
     Context c;
     if (!context_open(&c,r,true)) return problem(r,403,"Please sign in.");
     const char *endpoint=request_string(r,p.endpoint);
-    Json *targets=rows(c.db,"SELECT id,p256dh,auth,last_test FROM push_subscriptions WHERE user_id=? AND endpoint=?",
+    Json *targets=rows(c.db,"SELECT id,p256dh,auth,last_test,native_instance FROM push_subscriptions WHERE user_id=? AND endpoint=?",
         "is",c.actor->id,endpoint);
     Json *target=json_object_array_get_idx(targets,0);
     Id now=time(NULL);
@@ -349,7 +406,8 @@ bare_response *push_test(bare_request *r)
     else if (status==503) response=problem(r,503,"Push is unavailable right now.");
     else {
         int sent=send_push(endpoint,str(target,"p256dh"),str(target,"auth"),
-            "{\"test\":true,\"title\":\"Super Simple Chat\",\"body\":\"Push notifications are working on this device.\"}",true);
+            "{\"test\":true,\"title\":\"Super Simple Chat\",\"body\":\"Push notifications are working on this device.\"}",
+            *str(target,"native_instance"),"60","high","ChatTest");
         if (sent>=200 && sent<300) response=ok(r);
         else if (sent==404 || sent==410)
             response=problem(r,410,"This subscription has expired. Disable and re-enable push on this device.");

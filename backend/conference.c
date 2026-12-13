@@ -161,7 +161,10 @@ static bool publish_call(Context *c, const char *room)
         "is",c->actor->id,room) && sqlite3_changes(c->db)) {
         Id message=sqlite3_last_insert_rowid(c->db);
         published=run_sql(c->db,"UPDATE rooms SET ready=1,message_id=? WHERE id=?","is",message,room);
-        if (published) audit(c->db,c->workspace,c->actor->id,"meeting.started",room);
+        if (published) {
+            audit(c->db,c->workspace,c->actor->id,"meeting.started",room);
+            queue_call_push(c,room);
+        }
     }
     return published && context_commit(c);
 }

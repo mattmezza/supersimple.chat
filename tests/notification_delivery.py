@@ -98,6 +98,53 @@ def verify_push_reply(owner, member, route, mid, database):
     member.call(thread_target, thread_payload, code=404)
 
 
+def verify_unified_push(owner, member, mid, database, key, secret, private_origin):
+    route = "/notifications/push"
+    assert member.call(route)["unified_push"] is True
+    instance = "a" * 32
+    first = "https://push.example.test/endpoint/first"
+    replacement = "https://another.example.test:8443/endpoint/replacement"
+    browser = "https://fcm.googleapis.com/fcm/send/native-registration-fixture"
+    registration = {"instance": instance, "endpoint": first, "keys": {"p256dh": key, "auth": secret}}
+    removal = {"instance": instance, "remove": True}
+    member.call(route, registration, csrf=False, code=403)
+    member.call(route, dict(registration, instance="wrong"), code=422)
+    member.call(route, dict(registration, instance=""), code=422)
+    for endpoint in (
+        "http://push.example.test/endpoint/first",
+        "https://push.example.test.invalid/endpoint/first",
+        "https://push.example.test:8443/endpoint/first",
+        "https://another.example.test/endpoint/first",
+        "https://push.example.test@other.example.test/endpoint/first",
+    ):
+        member.call(route, dict(registration, endpoint=endpoint), code=422)
+    member.call(route, registration)
+    member.call(route, registration)
+    owner.call(route, registration, code=422)
+    owner.call(route, removal)
+    member.call(route, {"endpoint": first, "remove": True})
+    web_registration = {"endpoint": browser, "keys": registration["keys"]}
+    member.call(route, web_registration)
+    with sqlite3.connect(database) as db:
+        def subscriptions():
+            return db.execute("SELECT endpoint,native_instance FROM push_subscriptions WHERE user_id=? ORDER BY id",
+                              (mid,)).fetchall()
+
+        assert subscriptions() == [(first, instance), (browser, "")]
+        member.call(route, dict(registration, endpoint=browser), code=422)
+        assert subscriptions() == [(first, instance), (browser, "")]
+        member.call(route, dict(registration, endpoint=replacement))
+        assert subscriptions() == [(browser, ""), (replacement, instance)]
+        member.call(route, removal)
+        assert subscriptions() == [(browser, "")]
+        member.call(route, {"endpoint": browser, "remove": True})
+        endpoint = private_origin + "/endpoint/private"
+        member.call(route, dict(registration, endpoint=endpoint))
+        member.call(route + "/test", {"endpoint": endpoint}, code=410)
+        member.call(route, removal)
+        assert subscriptions() == []
+
+
 def run(temp):
     directory = Path(temp)
     cert, tls_key, vapid_key = (directory / name for name in ("cert.pem", "smtp.pem", "vapid.pem"))
@@ -112,10 +159,13 @@ def run(temp):
     base = "http://" + address
     with TLSFixture(cert, tls_key) as smtp:
         Thread(target=smtp.serve_forever, daemon=True).start()
+        private_origin = f"https://127.0.0.1:{smtp.server_address[1]}"
         env = dict(os.environ, BARE_DB=str(directory/"chat.db"), BARE_LISTEN=address,
                    BARE_HOST=address, BARE_ORIGIN=base, BARE_STANDALONE="1",
                    CHAT_UPLOAD_DIR=str(directory/"uploads"), CHAT_BLOB_DIR=str(directory/"objects"),
                    CHAT_UPLOAD_MAX_BYTES="1024", CHAT_VAPID_KEY_FILE=str(vapid_key),
+                   SSC_UNIFIED_PUSH_ORIGINS=f"https://push.example.test, https://another.example.test:8443, "
+                                            f"https://fcm.googleapis.com, {private_origin}",
                    CHAT_SMTP_URL=f"smtps://localhost:{smtp.server_address[1]}",
                    CHAT_SMTP_CA_FILE=str(cert), CHAT_MAIL_FROM="notifications@example.test")
         env.pop("CHAT_DEMO", None)
@@ -161,6 +211,7 @@ def run(temp):
             member.call("/notifications/push", dict(record, endpoint="https://push.helium.computer.attacker.invalid/"), code=422)
             member.call("/notifications/push", dict(record, endpoint=helium_endpoint))
             member.call("/notifications/push", {"remove": True, "endpoint": helium_endpoint})
+            verify_unified_push(owner, member, mid, directory/"chat.db", key, secret, private_origin)
             member.call("/account/notifications", {"notify":"mentions","email_digest":True,"push":True,
                 "digest_time":"00:00","timezone":"UTC","paused_until":0})
             until = int(time.time()) + 35
@@ -206,7 +257,7 @@ def run(temp):
                 assert db.execute("SELECT mail_job_id FROM digest_due WHERE user_id=?", (mid,)).fetchone() == (None,)
             assert smtp.captured.empty()
             verify_push_reply(owner, member, route, mid, directory/"chat.db")
-            print("Configured upload limit, Web Push registration and inline replies, and durable TLS digest retries passed")
+            print("Upload limits, Web Push and UnifiedPush registration, inline replies, and durable TLS digest retries passed")
         finally:
             proc.terminate()
             proc.wait(timeout=10)
