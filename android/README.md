@@ -30,6 +30,10 @@ adb reverse tcp:8081 tcp:8081
 
 The app accepts HTTP for local addresses after confirmation. Android 17 and later ask for local network permission when you connect to a local server.
 
+Share text or files to Super Simple Chat from another Android app. Choose a conversation and confirm to send. Sharing a Super Simple Chat conversation or invitation link opens it in the app.
+
 ## Notifications
 
-Turn on Android notifications in Preferences. Background checks use Android's scheduled work, so delivery can be delayed while the app is closed. Activity and unread counts update while the app is open.
+Turn on **Android notifications** in Preferences and grant Android's notification permission. With a supported UnifiedPush distributor, the app can receive activity and direct-message call alerts in the background. Install a distributor and, if you have several, use **Choose push distributor** in Preferences. Self-hosted deployments must enable their distributor origins in the server configuration. See the [Android push setup guide](../docs/guides/identity-notifications.md#android-push).
+
+Android's scheduled work checks for unread activity as a fallback, so alerts can be delayed. Timely incoming call alerts while the app is closed require a working push registration. Activity and unread counts update while the app is open.

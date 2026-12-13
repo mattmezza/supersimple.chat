@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.material3.MaterialTheme
 import androidx.core.view.WindowCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import chat.supersimple.app.call.CallOverlay
@@ -38,6 +39,7 @@ import chat.supersimple.app.chat.ChatAttachment
 import chat.supersimple.app.chat.ChatScreen
 import chat.supersimple.app.data.ActivityNotifications
 import chat.supersimple.app.data.ChatApi
+import chat.supersimple.app.data.UnifiedPushNotifications
 import chat.supersimple.app.data.localHost
 import chat.supersimple.app.data.serverUrl
 import chat.supersimple.app.panels.PanelScreen
@@ -46,14 +48,13 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val model: ChatViewModel by viewModels()
-    private var download: Pair<ChatApi, ChatAttachment>? = null
     private val save = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val requested = download
-        download = null
+        val requested = model.pendingDownload
+        model.pendingDownload = null
         val uri = result.data?.data
         if (requested != null && result.resultCode == RESULT_OK && uri != null) {
             val (api, file) = requested
-            attachmentTask {
+            attachmentTask(api) {
                 api.copyFile(file.url, contentResolver, uri)
                 model.notice("File saved.")
             }
@@ -78,6 +79,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val state by model.state.collectAsStateWithLifecycle()
             val api by model.api.collectAsStateWithLifecycle()
+            val pushStatus by UnifiedPushNotifications.status.collectAsStateWithLifecycle()
             ChatTheme(state.theme, state.accent) {
                 val light = MaterialTheme.colorScheme.background.luminance() > 0.5
                 SideEffect {
@@ -110,6 +112,10 @@ class MainActivity : ComponentActivity() {
                                         onChangeServer = { model.chooseServer(true) },
                                         notificationsEnabled = state.notifications && ActivityNotifications.allowed(this@MainActivity),
                                         onNotificationsChange = ::setNotifications,
+                                        pushStatus = pushStatus,
+                                        onChooseDistributor = {
+                                            UnifiedPushNotifications.pick(this@MainActivity, api, state.chat.me?.id ?: 0)
+                                        },
                                     )
                                 } else {
                                     ChatScreen(state.chat) { action -> dispatch(api, state, action) }
@@ -128,6 +134,11 @@ class MainActivity : ComponentActivity() {
                             else -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                         }
                         if (state.choosingServer) ServerDialog(state, model, ::connect)
+                        val share = state.share
+                        if (share != null && state.signedIn && state.chat.workspace != null && !state.choosingServer) {
+                            ShareDialog(share, state.chat.conversations, state.sharing, state.chat.notice,
+                                model::cancelShare, model::sendShare)
+                        }
                     }
                 }
             }
@@ -172,6 +183,8 @@ class MainActivity : ComponentActivity() {
     private fun handleIntent(intent: Intent?) {
         when (intent?.action) {
             RETURN_TO_CALL -> model.calls.returnToCall()
+            UnifiedPushNotifications.AnswerCallAction ->
+                UnifiedPushNotifications.takeAnswer(application as ChatApplication, intent)?.let(model::answerPushCall)
             Intent.ACTION_VIEW -> {
                 val uri = intent.data
                 if (uri?.scheme == "chat.supersimple.app") model.completeSso(uri)
@@ -180,8 +193,24 @@ class MainActivity : ComponentActivity() {
                     model.acceptLink(uri)
                 }
             }
-            Intent.ACTION_SEND -> model.acceptLink(intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()?.let(Uri::parse))
+            Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> receiveShare(intent)
         }
+    }
+
+    private fun receiveShare(intent: Intent) {
+        val files = if (intent.action == Intent.ACTION_SEND_MULTIPLE)
+            IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+        else listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+        val clip = intent.clipData
+        val uris = (files + (0 until (clip?.itemCount ?: 0)).mapNotNull { clip?.getItemAt(it)?.uri })
+            .filter { it.scheme == "content" }.distinct()
+        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+        val link = Uri.parse(text)
+        val chatLink = link.scheme in listOf("http", "https") &&
+            (link.path?.startsWith("/app/") == true || link.path == "/login" &&
+                listOf("invite", "join", "verify", "reset").any { link.getQueryParameter(it) != null })
+        model.calls.minimize(true)
+        if (uris.isEmpty() && chatLink) model.acceptLink(link) else model.receiveShare(text, uris)
     }
 
     private fun dispatch(api: ChatApi, state: AppState, action: ChatAction) {
@@ -208,17 +237,18 @@ class MainActivity : ComponentActivity() {
             type = file.mimeType
             putExtra(Intent.EXTRA_TITLE, file.name)
         }
-        download = api to file
+        model.pendingDownload = api to file
         try {
             save.launch(intent)
         } catch (_: ActivityNotFoundException) {
-            download = null
+            model.pendingDownload = null
             model.notice("This device does not have a file picker.")
         }
     }
 
-    private fun openFile(api: ChatApi, file: ChatAttachment) = attachmentTask {
+    private fun openFile(api: ChatApi, file: ChatAttachment) = attachmentTask(api) {
         val uri = api.cacheFile(this, file.url, file.name)
+        if (model.api.value !== api || !api.hasSession) return@attachmentTask
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, file.mimeType)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -235,10 +265,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun attachmentTask(block: suspend () -> Unit) {
+    private fun attachmentTask(api: ChatApi, block: suspend () -> Unit) {
         lifecycleScope.launch {
             try {
-                block()
+                if (model.api.value === api && api.hasSession) block()
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 model.notice(error.readable())

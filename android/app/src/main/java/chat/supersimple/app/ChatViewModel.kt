@@ -7,6 +7,7 @@ import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import chat.supersimple.app.call.CallController
+import chat.supersimple.app.call.CallRequest
 import chat.supersimple.app.chat.*
 import chat.supersimple.app.data.*
 import kotlinx.coroutines.CancellationException
@@ -48,6 +49,8 @@ internal data class AppState(
     val callSound: String = "orbit",
     val recentConversations: List<Long> = emptyList(),
     val servers: List<String> = listOf(DefaultServer),
+    val share: IncomingShare? = null,
+    val sharing: Boolean = false,
 )
 
 internal class ChatViewModel(application: Application) : AndroidViewModel(application) {
@@ -58,6 +61,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
     private val screen = MutableStateFlow(initialState(currentApi.origin))
     val state = screen.asStateFlow()
     val calls = CallController(application, viewModelScope)
+    var pendingDownload: Pair<ChatApi, ChatAttachment>? = null
     private val chat get() = screen.value.chat
     private val workspace get() = chat.workspace?.id ?: 0L
     private val scope get() = when (val destination = chat.destination) {
@@ -81,6 +85,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
     private var needsCatchup = false
     private var scheduledVersion = ""
     private var link: Uri? = null
+    private var pendingCall: Uri? = null
     private var nativeSignIn: NativeSignInAttempt? = null
     private var previousDestination: ChatDestination = ChatDestination.Home
     private val timelines = mutableMapOf<ChatScope, ChatTimeline>()
@@ -124,14 +129,19 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
             chooseServer(false)
             return
         }
+        val share = screen.value.share
+        val previous = currentApi
         stop()
-        storage.server = server.toString()
-        storage.rememberServer(server.toString().removeSuffix("/"))
-        app.api.value = ChatApi(server, storage)
-        screen.value = initialState(currentApi.origin)
-        val next = link?.toString()?.toHttpUrlOrNull()?.takeIf { it.sameOrigin(server) }
-        if (next != null && !currentApi.hasSession && next.encodedPath == "/login") acceptLink(link)
-        else restore()
+        ActivityNotifications.schedule(app, false)
+        screen.value = initialState(previous.origin).copy(share = share, busy = true)
+        navigation = viewModelScope.launch {
+            UnifiedPushNotifications.unregister(app, previous)
+            storage.server = server.toString()
+            storage.rememberServer(server.toString().removeSuffix("/"))
+            app.api.value = ChatApi(server, storage)
+            screen.value = initialState(currentApi.origin).copy(share = share)
+            restore()
+        }
     }
 
     fun openAuth(path: String = "/login") {
@@ -246,14 +256,19 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         val api = currentApi
         stop()
         ActivityNotifications.schedule(app, false)
+        ActivityNotifications.dismiss(app)
         navigation = viewModelScope.launch {
             screen.value = initialState(api.origin).copy(busy = true)
             try {
+                UnifiedPushNotifications.unregister(app, api)
                 api.signOut()
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
             }
-            if (api === currentApi) openAuth()
+            if (api === currentApi) {
+                app.api.value = ChatApi(api.server, storage)
+                openAuth()
+            }
         }
     }
 
@@ -273,8 +288,74 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         storage.notifications = value
         screen.update { it.copy(notifications = value) }
         ActivityNotifications.schedule(app, value && screen.value.signedIn)
-        if (value) viewModelScope.launch {
-            runCatching { ActivityNotifications.refresh(app, currentApi) }
+        val api = currentApi
+        val user = chat.me?.id ?: root.optJSONObject("me")?.optLong("id") ?: 0
+        viewModelScope.launch {
+            UnifiedPushNotifications.sync(app, api, user, value && screen.value.signedIn)
+            if (value) runCatching { ActivityNotifications.refresh(app, api) }
+        }
+    }
+
+    fun answerPushCall(uri: Uri) {
+        pendingCall = uri
+        if (screen.value.signedIn) answerPendingCall(currentApi)
+    }
+
+    private fun answerPendingCall(api: ChatApi) {
+        val target = pendingCall?.toString()?.toHttpUrlOrNull() ?: return
+        pendingCall = null
+        if (!api.server.sameOrigin(target)) return
+        val workspace = target.queryParameter("w")?.toLongOrNull()?.takeIf { it > 0 } ?: return
+        val channel = target.queryParameter("c")?.toLongOrNull()?.takeIf { it > 0 } ?: return
+        val room = target.queryParameter("call")?.takeIf { it.matches(CallRoom) } ?: return
+        val job = viewModelScope.launch {
+            try {
+                val data = api.get("/w/$workspace/state")
+                if (api !== currentApi || !storage.boundTo(api.server, api.sessionBinding)) return@launch
+                val incoming = data.optJSONArray("incoming_calls").objects().firstOrNull {
+                    it.text("room") == room && it.optLong("channel") == channel &&
+                        it.optLong("expires") > System.currentTimeMillis() / 1_000
+                }
+                if (incoming == null) {
+                    notice("This call has ended.")
+                    return@launch
+                }
+                val title = data.optJSONArray("channels").objects()
+                    .firstOrNull { it.optLong("id") == channel }?.text("name").orEmpty().ifBlank { "Call" }
+                calls.open(CallRequest(api, workspace, channel, title, incoming.text("mode") == "video", room))
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                if (api === currentApi) connectionError(error)
+            }
+        }
+        actions += job
+        job.invokeOnCompletion { viewModelScope.launch { actions.remove(job) } }
+    }
+
+    fun receiveShare(text: String, files: List<Uri>) {
+        if (screen.value.sharing || (text.isBlank() && files.isEmpty())) return
+        screen.update { it.copy(share = IncomingShare(text.take(32_000), files, files.map { UUID.randomUUID().toString() }),
+            chat = it.chat.copy(notice = "")) }
+    }
+
+    fun cancelShare() {
+        if (!screen.value.sharing) screen.update { it.copy(share = null) }
+    }
+
+    fun sendShare(channel: Long) {
+        val shared = screen.value.share ?: return
+        if (screen.value.sharing || chat.conversations.none { it.id == channel && it.canPost }) return
+        screen.update { it.copy(sharing = true) }
+        val workspace = workspace
+        val scope = ChatScope(channel)
+        val complete = { success: Boolean ->
+            screen.update { it.copy(sharing = false, share = if (success) null else shared) }
+            if (success) navigateTo(workspace, channel)
+        }
+        if (shared.files.isEmpty()) {
+            send(ChatAction.Send(scope, shared.text, onComplete = complete), asCommand = false)
+        } else {
+            action(ChatAction.Attach(scope, shared.files, shared.text.take(800), onComplete = complete, nonces = shared.nonces))
         }
     }
 
@@ -290,7 +371,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
                 restartLive()
             }
             is ChatAction.OpenPanel -> {
-                if (action.panel == ChatPanel.SignOut) signOut()
+                if (action.panel == ChatPanel.SignOut && workspace == 0L) signOut()
                 else screen.update { it.copy(panel = PanelRoute(action.panel, action.id)) }
             }
             is ChatAction.SelectWorkspace -> openWorkspace(action.id)
@@ -403,6 +484,8 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         timelines.clear()
         revision.clear()
         pending.clear()
+        pendingDownload = null
+        pendingCall = null
         lastReads.clear()
         root = JSONObject()
         metadata = JSONObject()
@@ -417,7 +500,16 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
     private fun restore() {
         val api = currentApi
         if (!api.hasSession) {
-            openAuth()
+            navigation = viewModelScope.launch {
+                ActivityNotifications.dismiss(app)
+                UnifiedPushNotifications.unregister(app, api)
+                api.signOut()
+                if (api === currentApi) {
+                    app.api.value = ChatApi(api.server, storage)
+                    val next = link?.toString()?.toHttpUrlOrNull()?.takeIf { it.sameOrigin(api.server) && it.encodedPath == "/login" }
+                    if (next == null) openAuth() else acceptLink(link)
+                }
+            }
             return
         }
         navigation = viewModelScope.launch {
@@ -437,6 +529,9 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
     }
 
     private suspend fun enter(api: ChatApi) {
+        val binding = api.sessionBinding ?: throw ChatApiException(401, "Sign in to continue.")
+        withContext(Dispatchers.IO) { storage.bindSession(api.server, binding) }
+        if (api !== currentApi || api.sessionBinding != binding) return
         val saved = storage.workspace(api.server)
         val cached = storage.get(api.server, "root")?.let { runCatching { JSONObject(it) }.getOrNull() }
         if (cached != null) {
@@ -453,8 +548,12 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         val id = chat.workspaces.firstOrNull { it.id == saved }?.id ?: chat.workspaces.firstOrNull()?.id ?: 0L
         if (id > 0) setWorkspace(api, id)
         consumeLink()
+        answerPendingCall(api)
         ActivityNotifications.schedule(app, screen.value.notifications)
-        viewModelScope.launch { runCatching { ActivityNotifications.refresh(app, api) } }
+        viewModelScope.launch {
+            UnifiedPushNotifications.sync(app, api, root.optJSONObject("me")?.optLong("id") ?: 0, screen.value.notifications)
+            runCatching { ActivityNotifications.refresh(app, api) }
+        }
         flushPending()
     }
 
@@ -568,6 +667,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
                     callsEnabled = data.flag("calls"), wantVideoCall = me.text("call_mode") != "voice",
                     unreadActivity = data.optInt("activity_unread"), messageLinkBase = api.origin,
                     autoRead = me.flag("mark_read", true), online = true,
+                    presentation = me.chatPresentation(),
                     uploadLimit = data.optLong("upload_max"),
                 )
             )
@@ -990,13 +1090,19 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         loadTimeline(api, workspace, scope, if (focus > 0 && (timelines[scope]?.after ?: 0) > 0) "around=$focus" else "")
     }
 
-    private fun send(action: ChatAction.Send) {
+    private fun send(action: ChatAction.Send, asCommand: Boolean = true) {
         val body = action.body.trim()
+        val api = currentApi
         if (body.isEmpty() || workspace == 0L) {
             action.onComplete(false)
             return
         }
-        if (body.matches(Command) && action.scope.threadId == 0L) {
+        if (!storage.boundTo(api.server, api.sessionBinding)) {
+            action.onComplete(false)
+            signOut()
+            return
+        }
+        if (asCommand && body.matches(Command) && action.scope.threadId == 0L) {
             change(action.onComplete) { api, workspace ->
                 val base = route(workspace, action.scope.conversationId)
                 val response = api.post("$base/command", obj("text" to body))
@@ -1013,7 +1119,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         val id = UUID.randomUUID().toString()
         pending[id] = PendingMessage(id, workspace, action.scope, body, action.quoteId, System.currentTimeMillis() / 1_000L)
         try {
-            persistPending()
+            if (!persistPending()) throw ChatApiException(401, "Sign in to continue.")
         } catch (error: Exception) {
             pending.remove(id)
             notice(error.readable())
@@ -1059,6 +1165,10 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         sending = viewModelScope.launch {
             while (api === currentApi) {
                 val entry = pending.values.firstOrNull { it.error.isEmpty() } ?: return@launch
+                if (!storage.boundTo(api.server, api.sessionBinding)) {
+                    signOut()
+                    return@launch
+                }
                 try {
                     api.post(route(entry.workspace, entry.scope.conversationId) + "/messages/send", obj(
                         "body" to entry.body, "thread" to entry.scope.threadId, "quote" to entry.quote, "nonce" to entry.id,
@@ -1105,14 +1215,15 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         )) }
     }
 
-    private fun persistPending() {
+    private fun persistPending(): Boolean {
+        val api = currentApi
         val entries = JSONArray()
         pending.values.forEach { entry ->
             entries.put(obj("id" to entry.id, "workspace" to entry.workspace, "channel" to entry.scope.conversationId,
                 "thread" to entry.scope.threadId, "body" to entry.body, "quote" to entry.quote,
                 "created" to entry.created, "error" to entry.error))
         }
-        storage.put(currentApi.server, "pending", entries.toString())
+        return storage.saveAccountValue(api.server, api.sessionBinding, "pending", entries.toString())
     }
 
     private fun readPending(api: ChatApi) {
@@ -1132,7 +1243,9 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
 
     private suspend fun cache(api: ChatApi, key: String, data: JSONObject) = withContext(Dispatchers.IO) {
         val value = data.toString()
-        if (value.length <= 850_000 && api === currentApi) storage.cache(api.server, key, value)
+        if (value.length <= 850_000 && api === currentApi) {
+            storage.cache(api.server, api.sessionBinding, key, value)
+        }
     }
 
     private fun change(onComplete: (Boolean) -> Unit = {}, block: suspend (ChatApi, Long) -> Unit) {
@@ -1146,6 +1259,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
             try {
                 writes.withLock {
                     if (api !== currentApi) return@launch
+                    if (!storage.boundTo(api.server, api.sessionBinding)) throw ChatApiException(401, "Sign in to continue.")
                     block(api, workspace)
                 }
                 onComplete(api === currentApi)
@@ -1179,6 +1293,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
     private companion object {
         val MentionToken = Regex("""@\[.*]\(user:(\d+)\)""")
         val Command = Regex("""^/[a-zA-Z][\w-]*(?:\s[\s\S]*)?$""")
+        val CallRoom = Regex("[0-9a-f]{32}")
         fun route(workspace: Long, channel: Long) = "/w/$workspace/c/$channel"
         fun timelineKey(workspace: Long, scope: ChatScope) = "timeline:$workspace:${scope.conversationId}:${scope.threadId}"
     }

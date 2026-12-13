@@ -17,6 +17,7 @@ class ChatApplication : Application(), SingletonImageLoader.Factory {
     override fun newImageLoader(context: android.content.Context): ImageLoader =
         ImageLoader.Builder(context)
             .diskCache(null)
+            .memoryCache(null)
             .components {
                 add(OkHttpNetworkFetcherFactory(callFactory = {
                     ChatApi.Http.newBuilder().cookieJar(object : okhttp3.CookieJar {

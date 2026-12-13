@@ -6,8 +6,10 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Cookie
@@ -30,6 +32,7 @@ import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resumeWithException
 
@@ -43,6 +46,7 @@ class ChatApi internal constructor(
     val client: OkHttpClient = Http.newBuilder().cookieJar(cookieJar).build()
     val origin: String = server.toString().removeSuffix("/")
     val hasSession: Boolean get() = cookieJar.loadForRequest(server).isNotEmpty()
+    internal val sessionBinding: String? get() = cookieJar.binding()
     @Volatile private var csrf: String? = null
 
     fun url(path: String): String = resolve(path).toString()
@@ -77,11 +81,13 @@ class ChatApi internal constructor(
 
     suspend fun signOut() {
         try {
-            post("/auth/signout")
+            if (hasSession) withTimeoutOrNull(3_000L) { post("/auth/signout") }
         } finally {
-            csrf = null
-            cookieJar.clear()
-            storage.clear(server)
+            withContext(NonCancellable + Dispatchers.IO) {
+                csrf = null
+                cookieJar.clear()
+                storage.clear(server)
+            }
         }
     }
 
@@ -137,14 +143,19 @@ class ChatApi internal constructor(
     }
 
     suspend fun copyFile(path: String, resolver: ContentResolver, destination: Uri) = withContext(Dispatchers.IO) {
+        val binding = sessionBinding
+        if (!storage.boundTo(server, binding)) throw ChatApiException(401, "Sign in to continue.")
         request(path).await().use { response ->
             check(response)
+            if (!storage.boundTo(server, binding)) throw ChatApiException(401, "Sign in to continue.")
             val output = resolver.openOutputStream(destination, "wt") ?: throw IOException("This file could not be saved.")
             output.use { response.body.byteStream().use { input -> input.copyTo(it) } }
         }
     }
 
     suspend fun cacheFile(context: Context, path: String, displayName: String): Uri = withContext(Dispatchers.IO) {
+        val binding = sessionBinding
+        if (!storage.boundTo(server, binding)) throw ChatApiException(401, "Sign in to continue.")
         val directory = File(context.cacheDir, "attachments").apply { mkdirs() }
         val targetDirectory = kotlin.io.path.createTempDirectory(directory.toPath()).toFile()
         val name = displayName.substringAfterLast('/').substringAfterLast('\\').take(120)
@@ -155,6 +166,7 @@ class ChatApi internal constructor(
                 check(response)
                 file.outputStream().use { response.body.byteStream().use { input -> input.copyTo(it) } }
             }
+            if (!storage.boundTo(server, binding)) throw ChatApiException(401, "Sign in to continue.")
         } catch (error: Exception) {
             file.delete()
             targetDirectory.delete()
@@ -236,10 +248,11 @@ private class SessionCookieJar(
     private val storage: ChatStorage,
 ) : CookieJar {
     private var cookie: Cookie? = storage.get(server, "session")?.let { Cookie.parse(server, it) }
+    private var closed = false
 
     @Synchronized
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-        if (!server.sameOrigin(url)) return
+        if (closed || !server.sameOrigin(url)) return
         val received = cookies.lastOrNull { it.name == "chat" && it.domain == server.host && it.path == "/" } ?: return
         cookie = received.takeIf { it.expiresAt > System.currentTimeMillis() }
         storage.put(server, "session", cookie?.toString())
@@ -250,7 +263,14 @@ private class SessionCookieJar(
         listOfNotNull(cookie?.takeIf { server.sameOrigin(url) && it.matches(url) && it.expiresAt > System.currentTimeMillis() })
 
     @Synchronized
+    fun binding(): String? = loadForRequest(server).firstOrNull()?.value?.let { token ->
+        val digest = MessageDigest.getInstance("SHA-256").digest(token.encodeToByteArray())
+        android.util.Base64.encodeToString(digest, android.util.Base64.NO_WRAP)
+    }
+
+    @Synchronized
     fun clear() {
+        closed = true
         cookie = null
         storage.put(server, "session", null)
     }

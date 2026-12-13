@@ -1,9 +1,12 @@
 package chat.supersimple.app.data
 
 import android.content.Context
+import android.content.Intent
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.core.content.FileProvider
+import java.io.File
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -12,7 +15,7 @@ import javax.crypto.spec.GCMParameterSpec
 import okhttp3.HttpUrl
 import org.json.JSONArray
 
-internal class ChatStorage(context: Context) {
+internal class ChatStorage(private val context: Context) {
     private val preferences = context.getSharedPreferences("chat", Context.MODE_PRIVATE)
 
     var server: String
@@ -59,15 +62,69 @@ internal class ChatStorage(context: Context) {
         editor.putString(key, Base64.encodeToString(encrypted, Base64.NO_WRAP)).apply()
     }
 
-    fun clear(server: HttpUrl) {
-        val prefix = server.toString()
-        val editor = preferences.edit()
-        preferences.all.keys.filter { it.startsWith(prefix) }.forEach { editor.remove(it) }
-        editor.apply()
+    @Synchronized
+    fun bindSession(server: HttpUrl, binding: String) {
+        if (boundTo(server, binding)) return
+        clear(server, keepCookie = true)
+        put(server, SessionOwner, binding)
     }
 
     @Synchronized
-    fun cache(server: HttpUrl, name: String, value: String) {
+    fun boundTo(server: HttpUrl, binding: String?): Boolean =
+        binding != null && get(server, SessionOwner) == binding
+
+    @Synchronized
+    fun draft(server: HttpUrl, binding: String?, key: String): String =
+        if (boundTo(server, binding)) get(server, "draft:$key").orEmpty() else ""
+
+    @Synchronized
+    fun saveDraft(server: HttpUrl, binding: String?, key: String, text: String) {
+        if (boundTo(server, binding) && text != get(server, "draft:$key").orEmpty()) {
+            put(server, "draft:$key", text.ifEmpty { null })
+        }
+    }
+
+    @Synchronized
+    fun clear(server: HttpUrl, keepCookie: Boolean = false) {
+        val prefix = server.toString()
+        val cookie = "${prefix}session"
+        val editor = preferences.edit()
+        preferences.all.keys.filter { it.startsWith(prefix) && (!keepCookie || it != cookie) }.forEach { editor.remove(it) }
+        editor.remove("workspace:$server")
+        editor.apply()
+
+        val legacyDrafts = context.getSharedPreferences("chat-drafts", Context.MODE_PRIVATE)
+        val legacyPrefix = server.toString().removeSuffix("/") + ":"
+        val drafts = legacyDrafts.edit()
+        legacyDrafts.all.keys.filter { it.startsWith(legacyPrefix) }.forEach { drafts.remove(it) }
+        drafts.apply()
+        clearMedia()
+    }
+
+    private fun clearMedia() {
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        for (name in arrayOf("attachments", "chat-recordings")) {
+            val directory = File(context.cacheDir, name)
+            directory.walkBottomUp().forEach { file ->
+                if (file.isFile) runCatching {
+                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+                    context.revokeUriPermission(uri, flags)
+                }
+                file.delete()
+            }
+        }
+    }
+
+    @Synchronized
+    fun saveAccountValue(server: HttpUrl, binding: String?, name: String, value: String): Boolean {
+        if (!boundTo(server, binding)) return false
+        put(server, name, value)
+        return true
+    }
+
+    @Synchronized
+    fun cache(server: HttpUrl, binding: String?, name: String, value: String) {
+        if (!boundTo(server, binding)) return
         put(server, name, value)
         val group = name.substringBefore(':')
         val prefix = "${server}last-cache:$group:"
@@ -110,6 +167,7 @@ internal class ChatStorage(context: Context) {
 
     private companion object {
         const val KeyAlias = "supersimple.chat.storage"
+        const val SessionOwner = "session-owner"
         val keyLock = Any()
     }
 }

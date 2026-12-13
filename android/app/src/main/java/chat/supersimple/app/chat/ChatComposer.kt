@@ -60,6 +60,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -83,6 +84,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import chat.supersimple.app.ChatApplication
 import java.io.File
 import java.time.ZonedDateTime
 import java.util.Locale
@@ -202,35 +204,32 @@ internal class ChatDraft {
 
 @Composable
 internal fun rememberChatDraft(state: ChatUiState, scope: ChatScope): ChatDraft {
-    val context = LocalContext.current
-    val preferences = remember(context) { context.getSharedPreferences("chat-drafts", Context.MODE_PRIVATE) }
-    val key = "${state.messageLinkBase}:${state.workspace?.id}:${state.me?.id}:${scope.conversationId}:${scope.threadId}"
-    val draft = rememberSaveable(key, saver = ChatDraft.Saver) {
-        ChatDraft().apply {
-            val restored = preferences.getString(key, "").orEmpty()
-            field = TextFieldValue(restored, TextRange(restored.length))
-        }
-    }
-    val write = remember(preferences, key) {
-        { text: String ->
-            if (text != preferences.getString(key, "").orEmpty()) {
-                preferences.edit().apply {
-                    if (text.isEmpty()) remove(key) else putString(key, text)
-                }.apply()
+    val app = LocalContext.current.applicationContext as ChatApplication
+    val api = app.api.value
+    val binding = api.sessionBinding
+    val draftKey = "${state.workspace?.id}:${state.me?.id}:${scope.conversationId}:${scope.threadId}"
+    return key(api.origin, binding, draftKey) {
+        val draft = rememberSaveable(saver = ChatDraft.Saver) {
+            ChatDraft().apply {
+                val restored = app.storage.draft(api.server, binding, draftKey)
+                field = TextFieldValue(restored, TextRange(restored.length))
             }
         }
-    }
-    DisposableEffect(draft, write) {
-        draft.storeText = write
-        onDispose { write(draft.persistentText) }
-    }
-    LaunchedEffect(draft, write) {
-        snapshotFlow { draft.persistentText }.collectLatest {
-            delay(240)
-            write(it)
+        val write = remember(app, api, binding, draftKey) {
+            { text: String -> app.storage.saveDraft(api.server, binding, draftKey, text) }
         }
+        DisposableEffect(draft, write) {
+            draft.storeText = write
+            onDispose { write(draft.persistentText) }
+        }
+        LaunchedEffect(draft, write) {
+            snapshotFlow { draft.persistentText }.collectLatest {
+                delay(240)
+                write(it)
+            }
+        }
+        draft
     }
-    return draft
 }
 
 @Composable
