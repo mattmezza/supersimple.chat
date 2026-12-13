@@ -13,7 +13,7 @@ internal data class SignInPage(
     val verify: String = "",
     val reset: String = "",
     val join: String = "",
-    val showForm: Boolean = true,
+    val showForm: Boolean = false,
     val canJoin: Boolean = false,
     val openSignup: Boolean = false,
     val demo: Boolean = false,
@@ -25,7 +25,8 @@ internal data class SignInPage(
         private val data = Regex("""\bdata-([a-z-]+)="([^"]*)"""")
 
         fun from(html: String): SignInPage {
-            val element = login.find(html)?.value ?: return SignInPage()
+            val element = login.find(html)?.value
+                ?: throw IllegalArgumentException("This address did not return a Super Simple Chat sign-in page.")
             val fields = data.findAll(element).associate { match ->
                 match.groupValues[1] to Html.fromHtml(match.groupValues[2], Html.FROM_HTML_MODE_LEGACY).toString()
             }

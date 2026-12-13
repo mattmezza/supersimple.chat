@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 class ChatApplication : Application(), SingletonImageLoader.Factory {
     internal val storage by lazy { ChatStorage(this) }
     internal val api by lazy { MutableStateFlow(ChatApi(serverUrl(storage.server), storage)) }
-    internal var foreground = false
+    @Volatile internal var foreground = false
 
     override fun newImageLoader(context: android.content.Context): ImageLoader =
         ImageLoader.Builder(context)

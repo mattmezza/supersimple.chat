@@ -6,10 +6,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -25,7 +25,6 @@ import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -112,6 +111,9 @@ internal fun SignInScreen(
                     if (state.authError.isNotEmpty() && !state.choosingServer) {
                         Text(state.authError, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                             color = MaterialTheme.colorScheme.error)
+                    }
+                    if (!page.showForm && state.authError.isNotEmpty() && !state.busy) {
+                        TextButton({ model.openAuth(state.authPath) }) { Text("Try again") }
                     }
                     if (state.authMessage.isNotEmpty()) {
                         Text(state.authMessage, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -224,6 +226,16 @@ internal fun ServerDialog(state: AppState, model: ChatViewModel, connect: (Strin
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(address, { address = it; confirmHttp = false }, singleLine = true,
                     label = { Text("Server address") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+                if (state.servers.size > 1) {
+                    Column(
+                        Modifier.heightIn(max = 135.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        state.servers.filter { it != address }.forEach { server ->
+                            TextButton(onClick = { address = server; confirmHttp = false }) { Text(server) }
+                        }
+                    }
+                }
                 if (confirmHttp) Text("This HTTP server sends chat and sign-in data over an unencrypted connection.",
                     color = MaterialTheme.colorScheme.error)
                 if (state.authError.isNotEmpty()) Text(state.authError, color = MaterialTheme.colorScheme.error)

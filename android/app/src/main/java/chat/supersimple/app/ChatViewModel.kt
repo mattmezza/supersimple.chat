@@ -1,7 +1,9 @@
 package chat.supersimple.app
 
 import android.app.Application
+import android.content.ActivityNotFoundException
 import android.net.Uri
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import chat.supersimple.app.call.CallController
@@ -44,6 +46,8 @@ internal data class AppState(
     val accent: String = "",
     val notifications: Boolean = true,
     val callSound: String = "orbit",
+    val recentConversations: List<Long> = emptyList(),
+    val servers: List<String> = listOf(DefaultServer),
 )
 
 internal class ChatViewModel(application: Application) : AndroidViewModel(application) {
@@ -51,7 +55,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
     private val storage = app.storage
     val api = app.api.asStateFlow()
     private val currentApi get() = app.api.value
-    private val screen = MutableStateFlow(AppState(currentApi.origin, notifications = storage.notifications))
+    private val screen = MutableStateFlow(initialState(currentApi.origin))
     val state = screen.asStateFlow()
     val calls = CallController(application, viewModelScope)
     private val chat get() = screen.value.chat
@@ -74,8 +78,10 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
     private var foreground = false
     private var latestRevision = -1L
     private var lastCursor = ""
+    private var needsCatchup = false
     private var scheduledVersion = ""
     private var link: Uri? = null
+    private var nativeSignIn: NativeSignInAttempt? = null
     private var previousDestination: ChatDestination = ChatDestination.Home
     private val timelines = mutableMapOf<ChatScope, ChatTimeline>()
     private val revision = mutableMapOf<ChatScope, Long>()
@@ -120,8 +126,9 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         }
         stop()
         storage.server = server.toString()
+        storage.rememberServer(server.toString().removeSuffix("/"))
         app.api.value = ChatApi(server, storage)
-        screen.value = AppState(currentApi.origin, notifications = storage.notifications)
+        screen.value = initialState(currentApi.origin)
         val next = link?.toString()?.toHttpUrlOrNull()?.takeIf { it.sameOrigin(server) }
         if (next != null && !currentApi.hasSession && next.encodedPath == "/login") acceptLink(link)
         else restore()
@@ -160,6 +167,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
 
     fun authenticate(intent: String, form: JSONObject) {
         if (screen.value.busy) return
+        nativeSignIn = null
         val api = currentApi
         navigation?.cancel()
         navigation = viewModelScope.launch {
@@ -185,12 +193,61 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         }
     }
 
+    fun beginSso(api: ChatApi, path: String, openBrowser: (String) -> Unit) {
+        if (screen.value.busy || api !== currentApi) return
+        navigation?.cancel()
+        navigation = viewModelScope.launch {
+            nativeSignIn = null
+            screen.update { it.copy(busy = true, authError = "", authMessage = "") }
+            try {
+                val attempt = api.beginNativeSso(path, screen.value.authPath)
+                if (api !== currentApi) return@launch
+                nativeSignIn = attempt
+                if (attempt == null) authError("Update this server to sign in to the Android app through your organization.")
+                openBrowser(attempt?.browserUrl ?: api.url(path))
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                if (api === currentApi) authError(if (error is ActivityNotFoundException) {
+                    "Install a browser to continue with single sign-on."
+                } else error.readable())
+            } finally {
+                if (api === currentApi) screen.update { it.copy(busy = false) }
+            }
+        }
+    }
+
+    fun completeSso(uri: Uri) {
+        val callback = NativeSignInCallback.fromUri(uri)
+        val attempt = nativeSignIn
+        if (callback == null || attempt == null || attempt.api !== currentApi || callback.requestId != attempt.requestId) {
+            authError("Open Super Simple Chat and start sign-in again.")
+            return
+        }
+        navigation?.cancel()
+        navigation = viewModelScope.launch {
+            val api = attempt.api
+            screen.update { it.copy(busy = true, authError = "", authMessage = "") }
+            try {
+                val joined = attempt.exchange(callback)
+                nativeSignIn = null
+                if (api !== currentApi) return@launch
+                if (joined != null && link == null) link = Uri.parse(api.url(joined))
+                enter(api)
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                if (api === currentApi) authError(error.readable())
+            } finally {
+                if (api === currentApi) screen.update { it.copy(busy = false) }
+            }
+        }
+    }
+
     fun signOut() {
         val api = currentApi
         stop()
         ActivityNotifications.schedule(app, false)
         navigation = viewModelScope.launch {
-            screen.value = AppState(api.origin, busy = true, notifications = storage.notifications)
+            screen.value = initialState(api.origin).copy(busy = true)
             try {
                 api.signOut()
             } catch (error: Exception) {
@@ -258,7 +315,8 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
             is ChatAction.Edit -> message(action.scope, "edit", obj("id" to action.messageId, "body" to action.body), action.onComplete)
             is ChatAction.Attach -> change(action.onComplete) { api, workspace ->
                 action.files.forEachIndexed { index, file ->
-                    val args = "nonce=${UUID.randomUUID()}&thread=${action.scope.threadId}&quote=${action.quoteId}"
+                    val nonce = action.nonces.getOrNull(index) ?: UUID.randomUUID().toString()
+                    val args = "nonce=${Uri.encode(nonce)}&thread=${action.scope.threadId}&quote=${action.quoteId}"
                     val limit = metadata.optLong("upload_max", Long.MAX_VALUE)
                     api.upload(route(workspace, action.scope.conversationId) + "/media?$args", app.contentResolver, file,
                         limit, if (index == 0) action.caption else "")
@@ -268,7 +326,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
             is ChatAction.Schedule -> change(action.onComplete) { api, workspace ->
                 api.post(route(workspace, action.scope.conversationId) + "/scheduled", obj(
                     "body" to action.body, "due" to action.due, "quote" to action.quoteId,
-                    "thread" to action.scope.threadId, "nonce" to UUID.randomUUID().toString()
+                    "thread" to action.scope.threadId, "nonce" to action.nonce.ifBlank { UUID.randomUUID().toString() }
                 ))
                 loadScheduled(api, workspace, action.scope)
             }
@@ -333,6 +391,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
 
     private fun stop() {
         calls.reset()
+        nativeSignIn = null
         navigation?.cancel()
         work?.cancel()
         search?.cancel()
@@ -426,8 +485,13 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         restartLive()
     }
 
-    private fun openWorkspace(id: Long, channel: Long = 0, thread: Long = 0, focus: Long = 0) {
-        if (id == workspace && channel == 0L) return
+    private fun openWorkspace(
+        id: Long, channel: Long = 0, thread: Long = 0, focus: Long = 0, onReady: () -> Unit = {},
+    ) {
+        if (id == workspace && channel == 0L) {
+            onReady()
+            return
+        }
         work?.cancel()
         navigation?.cancel()
         live?.cancel()
@@ -443,7 +507,10 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         navigation = viewModelScope.launch {
             try {
                 setWorkspace(api, id, channel)
-                if (channel > 0 && api === currentApi) select(channel, thread, focus)
+                if (api === currentApi) {
+                    if (channel > 0) select(channel, thread, focus)
+                    onReady()
+                }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 connectionError(error)
@@ -486,10 +553,12 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         val selected = conversations.firstOrNull { it.id == scope.conversationId }
         latestRevision = rows.firstOrNull { it.optLong("id") == scope.conversationId }?.optLong("revision") ?: -1
         val owningWorkspace = workspaces.firstOrNull { it.id == id } ?: chat.workspaces.firstOrNull { it.id == id }
+        val recent = if (workspace == id) screen.value.recentConversations else recentConversations(api, id)
         screen.update {
             it.copy(
                 theme = me.text("theme"), accent = me.text("accent"),
                 callSound = me.text("call_sound", "orbit"),
+                recentConversations = recent,
                 incomingCalls = data.optJSONArray("incoming_calls")?.takeIf { me.flag("incoming_calls", true) },
                 chat = it.chat.copy(
                     workspace = owningWorkspace,
@@ -514,16 +583,44 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         link = null
         val path = target.pathSegments
         val workKey = path.getOrNull(1).takeIf { path.firstOrNull() == "app" }
-        val id = root.optJSONArray("workspaces").objects().firstOrNull {
-            workKey != null && it.text("url_key") == workKey
-        }?.optLong("id") ?: target.queryParameter("w")?.toLongOrNull() ?: workspace
+        val id = if (workKey == null) target.queryParameter("w")?.toLongOrNull() ?: workspace
+        else root.optJSONArray("workspaces").objects().firstOrNull { it.text("url_key") == workKey }?.optLong("id")
+        if (id == null || chat.workspaces.none { it.id == id }) {
+            notice("This workspace is unavailable for this account.")
+            return
+        }
         val page = path.getOrNull(2)
         val selection = path.getOrNull(3)
         val channel = if (page == "channel" || page == "dm")
             selection?.substringBefore('-')?.toLongOrNull() ?: 0 else target.queryParameter("c")?.toLongOrNull() ?: 0
         val thread = target.queryParameter("t")?.toLongOrNull() ?: 0L
         val message = target.queryParameter("m")?.toLongOrNull() ?: 0L
-        navigateTo(id, channel, thread, message)
+        if (channel > 0) {
+            navigateTo(id, channel, thread, message)
+            return
+        }
+        val panel = when (page) {
+            "activity" -> ChatPanel.Activity
+            "threads" -> ChatPanel.Threads
+            "channels", "directory" -> ChatPanel.Channels
+            "people" -> ChatPanel.People
+            "files" -> ChatPanel.Files
+            "saved" -> ChatPanel.Saved
+            "scheduled" -> ChatPanel.Scheduled
+            "archived" -> ChatPanel.Archived
+            "profile" -> ChatPanel.Profile
+            "settings", "analytics" -> ChatPanel.WorkspaceSettings
+            "preferences" -> ChatPanel.Preferences
+            "dm" -> ChatPanel.NewMessage
+            else -> null
+        }
+        openWorkspace(id, onReady = {
+            if (panel != null) action(ChatAction.OpenPanel(panel, selection?.toLongOrNull() ?: 0))
+            else if (page == "search") {
+                action(ChatAction.OpenSearch)
+                search(target.queryParameter("q").orEmpty(), 0)
+            }
+        })
     }
 
     private fun home() {
@@ -544,7 +641,8 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
             else ChatDestination.Conversation(channel, focus)
         val generation = ++selectedGeneration
         work?.cancel()
-        screen.update { it.copy(panel = null) }
+        val history = (listOf(channel) + screen.value.recentConversations).distinct().take(12)
+        screen.update { it.copy(panel = null, recentConversations = history) }
         val current = chat.conversations.firstOrNull { it.id == channel }
         editChat { it.copy(destination = destination, conversation = current, timeline = ChatTimeline(loading = true),
             scheduled = emptyList(), mentions = emptyList(), commandReply = "") }
@@ -552,6 +650,9 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         restartLive()
         work = viewModelScope.launch {
             try {
+                withContext(Dispatchers.IO) {
+                    if (api === currentApi) storage.put(api.server, "recent:$workspace", JSONArray(history).toString())
+                }
                 if (current == null) loadWorkspace(api, workspace, channel)
                 if (!timelines.containsKey(scope) && focus == 0L) {
                     storage.get(api.server, timelineKey(workspace, scope))?.let { raw ->
@@ -748,6 +849,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         val updates = LiveUpdates(api, workspace, scope)
         activeLive = updates
         lastCursor = ""
+        needsCatchup = false
         scheduledVersion = ""
         live = viewModelScope.launch {
             var backoff = 1_000L
@@ -769,6 +871,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         poll = viewModelScope.launch {
             while (true) {
                 delay(10_000)
+                if (updates.isReceiving() && lastCursor.isNotBlank() && !needsCatchup) continue
                 try {
                     val frame = api.get("/w/$workspace/changes?channel=${scope.conversationId}&known=${Uri.encode(lastCursor)}")
                     liveFrame(api, workspace, scope, frame)
@@ -798,7 +901,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
                 setRoot(api, next)
                 home()
                 editChat { it.copy(workspace = null, conversations = emptyList()) }
-                chat.workspaces.firstOrNull()?.id?.let(::openWorkspace)
+                chat.workspaces.firstOrNull()?.id?.let { openWorkspace(it) }
             }
             return
         }
@@ -828,7 +931,10 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         }
         if (api !== currentApi || workspace != this.workspace || scope != this.scope) return
         if (scope.conversationId > 0 && latest >= 0 && latest != revision[scope]) {
-            if (work?.isActive == true) return
+            if (work?.isActive == true) {
+                needsCatchup = true
+                return
+            }
             val current = timelines[scope]
             val focus = current?.focus ?: 0
             val query = if ((current?.after ?: 0) > 0 && focus > 0) "around=$focus" else ""
@@ -840,6 +946,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
             scheduledVersion = nextScheduled
         }
         lastCursor = cursor
+        needsCatchup = false
         editChat { it.copy(online = true) }
         if (frame.optLong("activity") > 0) viewModelScope.launch {
             runCatching { ActivityNotifications.refresh(app, api) }
@@ -885,9 +992,12 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
 
     private fun send(action: ChatAction.Send) {
         val body = action.body.trim()
-        if (body.isEmpty() || workspace == 0L) return
+        if (body.isEmpty() || workspace == 0L) {
+            action.onComplete(false)
+            return
+        }
         if (body.matches(Command) && action.scope.threadId == 0L) {
-            change { api, workspace ->
+            change(action.onComplete) { api, workspace ->
                 val base = route(workspace, action.scope.conversationId)
                 val response = api.post("$base/command", obj("text" to body))
                 if (!response.flag("handled")) throw IOException("This command is unavailable in this conversation.")
@@ -902,26 +1012,43 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         }
         val id = UUID.randomUUID().toString()
         pending[id] = PendingMessage(id, workspace, action.scope, body, action.quoteId, System.currentTimeMillis() / 1_000L)
-        persistPending()
+        try {
+            persistPending()
+        } catch (error: Exception) {
+            pending.remove(id)
+            notice(error.readable())
+            action.onComplete(false)
+            return
+        }
         updateTimeline()
+        action.onComplete(true)
         flushPending()
     }
 
     private fun watchCommand(api: ChatApi, workspace: Long, scope: ChatScope, receipt: String) {
         viewModelScope.launch {
-            repeat(14) {
-                delay(2_000)
+            val deadline = SystemClock.elapsedRealtime() + 30 * 60 * 1_000L
+            var interval = 750L
+            var seen = 0
+            while (SystemClock.elapsedRealtime() < deadline) {
+                delay(interval)
+                interval = (interval * 2).coerceAtMost(15_000)
                 if (api !== currentApi || workspace != this@ChatViewModel.workspace || scope != this@ChatViewModel.scope) return@launch
                 val response = try {
                     api.get(route(workspace, scope.conversationId) + "/command-replies/" + Uri.encode(receipt))
+                } catch (error: ChatApiException) {
+                    if (error.status in listOf(401, 403, 404)) return@launch
+                    continue
                 } catch (_: IOException) {
-                    return@launch
+                    continue
                 }
                 val replies = response.optJSONArray("replies").strings()
-                if (replies.isNotEmpty()) {
-                    editChat { it.copy(commandReply = (listOf(it.commandReply) + replies).filter(String::isNotBlank).joinToString("\n\n")) }
-                    return@launch
+                if (replies.size > seen) {
+                    editChat { it.copy(commandReply = (listOf(it.commandReply) + replies.drop(seen))
+                        .filter(String::isNotBlank).joinToString("\n\n")) }
+                    seen = replies.size
                 }
+                if (response.flag("done")) return@launch
             }
         }
     }
@@ -997,9 +1124,15 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         }
     }
 
+    private fun recentConversations(api: ChatApi, workspace: Long): List<Long> {
+        val raw = storage.get(api.server, "recent:$workspace") ?: return emptyList()
+        val list = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        return (0 until list.length()).map { list.optLong(it) }.filter { it > 0 }
+    }
+
     private suspend fun cache(api: ChatApi, key: String, data: JSONObject) = withContext(Dispatchers.IO) {
         val value = data.toString()
-        if (value.length <= 850_000 && api === currentApi) storage.put(api.server, key, value)
+        if (value.length <= 850_000 && api === currentApi) storage.cache(api.server, key, value)
     }
 
     private fun change(onComplete: (Boolean) -> Unit = {}, block: suspend (ChatApi, Long) -> Unit) {
@@ -1034,6 +1167,9 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
     private fun editChat(transform: (ChatUiState) -> ChatUiState) {
         screen.update { it.copy(chat = transform(it.chat)) }
     }
+
+    private fun initialState(origin: String) =
+        AppState(origin, notifications = storage.notifications, servers = storage.servers(origin))
 
     private data class PendingMessage(
         val id: String, val workspace: Long, val scope: ChatScope, val body: String,

@@ -32,6 +32,7 @@ import androidx.lifecycle.lifecycleScope
 import chat.supersimple.app.call.CallOverlay
 import chat.supersimple.app.call.CallRequest
 import chat.supersimple.app.call.IncomingCallOverlay
+import chat.supersimple.app.call.RETURN_TO_CALL
 import chat.supersimple.app.chat.ChatAction
 import chat.supersimple.app.chat.ChatAttachment
 import chat.supersimple.app.chat.ChatScreen
@@ -39,6 +40,7 @@ import chat.supersimple.app.data.ActivityNotifications
 import chat.supersimple.app.data.ChatApi
 import chat.supersimple.app.data.localHost
 import chat.supersimple.app.data.serverUrl
+import chat.supersimple.app.panels.PanelScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -72,7 +74,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         pendingServer = savedInstanceState?.getString("pending-server")
         enableEdgeToEdge()
-        handleIntent(intent)
+        if (savedInstanceState == null) handleIntent(intent)
         setContent {
             val state by model.state.collectAsStateWithLifecycle()
             val api by model.api.collectAsStateWithLifecycle()
@@ -92,7 +94,7 @@ class MainActivity : ComponentActivity() {
                                 val workspace = state.chat.workspace
                                 if (panel != null && workspace != null) {
                                     BackHandler { model.back() }
-                                    AppPanels(
+                                    PanelScreen(
                                         panel = panel.panel.name,
                                         workspace = workspace.id,
                                         workspaceName = workspace.name,
@@ -102,6 +104,8 @@ class MainActivity : ComponentActivity() {
                                         onOpenConversation = { model.navigateTo(workspace.id, it) },
                                         onOpenMessage = { channel, message -> model.navigateTo(workspace.id, channel, message = message) },
                                         onOpenThread = { channel, thread, message -> model.navigateTo(workspace.id, channel, thread, message) },
+                                        onOpenWorkspaceMessage = model::navigateTo,
+                                        recentConversationIds = state.recentConversations,
                                         onSignOut = model::signOut,
                                         onChangeServer = { model.chooseServer(true) },
                                         notificationsEnabled = state.notifications && ActivityNotifications.allowed(this@MainActivity),
@@ -167,7 +171,15 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent?) {
         when (intent?.action) {
-            Intent.ACTION_VIEW -> model.acceptLink(intent.data)
+            RETURN_TO_CALL -> model.calls.returnToCall()
+            Intent.ACTION_VIEW -> {
+                val uri = intent.data
+                if (uri?.scheme == "chat.supersimple.app") model.completeSso(uri)
+                else {
+                    model.calls.minimize(true)
+                    model.acceptLink(uri)
+                }
+            }
             Intent.ACTION_SEND -> model.acceptLink(intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()?.let(Uri::parse))
         }
     }
@@ -185,10 +197,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openSso(api: ChatApi, path: String) {
-        try {
-            CustomTabsIntent.Builder().build().launchUrl(this, Uri.parse(api.url(path)))
-        } catch (_: ActivityNotFoundException) {
-            model.authError("Install a browser to continue with single sign-on.")
+        model.beginSso(api, path) { browserUrl ->
+            CustomTabsIntent.Builder().build().launchUrl(this, Uri.parse(browserUrl))
         }
     }
 

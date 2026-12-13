@@ -10,6 +10,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import okhttp3.HttpUrl
+import org.json.JSONArray
 
 internal class ChatStorage(context: Context) {
     private val preferences = context.getSharedPreferences("chat", Context.MODE_PRIVATE)
@@ -23,6 +24,15 @@ internal class ChatStorage(context: Context) {
         preferences.edit().putLong("workspace:$server", id).apply()
     }
 
+    fun servers(current: String): List<String> {
+        val list = preferences.getString("servers", null)?.let { runCatching { JSONArray(it) }.getOrNull() }
+        return (listOf(current, DefaultServer) + list.strings()).distinct().take(5)
+    }
+
+    fun rememberServer(server: String) {
+        preferences.edit().putString("servers", JSONArray(servers(server)).toString()).apply()
+    }
+
     fun get(server: HttpUrl, name: String): String? {
         val key = "$server$name"
         val encoded = preferences.getString(key, null) ?: return null
@@ -32,10 +42,7 @@ internal class ChatStorage(context: Context) {
             cipher.init(Cipher.DECRYPT_MODE, encryptionKey(), GCMParameterSpec(128, input.copyOf(12)))
             cipher.updateAAD(key.toByteArray())
             cipher.doFinal(input, 12, input.size - 12).decodeToString()
-        }.getOrElse {
-            preferences.edit().remove(key).apply()
-            null
-        }
+        }.getOrNull()
     }
 
     fun put(server: HttpUrl, name: String, value: String?) {
@@ -56,6 +63,29 @@ internal class ChatStorage(context: Context) {
         val prefix = server.toString()
         val editor = preferences.edit()
         preferences.all.keys.filter { it.startsWith(prefix) }.forEach { editor.remove(it) }
+        editor.apply()
+    }
+
+    @Synchronized
+    fun cache(server: HttpUrl, name: String, value: String) {
+        put(server, name, value)
+        val group = name.substringBefore(':')
+        val prefix = "${server}last-cache:$group:"
+        val key = "${server}last-cache:$name"
+        val limit = when (group) {
+            "timeline" -> 12
+            "workspace" -> 4
+            else -> return
+        }
+        val editor = preferences.edit().putLong(key, System.currentTimeMillis())
+        preferences.all.entries
+            .filter { it.key.startsWith(prefix) && it.key != key }
+            .sortedByDescending { it.value as? Long ?: 0L }
+            .drop(limit - 1)
+            .forEach {
+                editor.remove(it.key)
+                editor.remove("${server}${it.key.substringAfter("last-cache:")}")
+            }
         editor.apply()
     }
 
