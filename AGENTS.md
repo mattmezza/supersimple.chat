@@ -9,3 +9,7 @@
 - Before tagging a release that warrants an announcement, write the in-app notes in `pwa/src/release-notes.json` under the exact release tag. Verify that the notes match what ships in that release.
 - Use plain customer language. Describe what customers can do or what works better for them. Keep security-related information, secrets, and details that could be perceived negatively from a product perspective out of the customer-facing notes.
 - If there is any doubt about whether the release needs notes, what to include, or how to word an item, ask the maintainer for approval before shipping.
+
+## Feature set across platforms
+
+- When adding a new feature or changing current behavior on one platform, always double-check if any change is needed across other platforms (e.g. web, android, ios, etc.)
