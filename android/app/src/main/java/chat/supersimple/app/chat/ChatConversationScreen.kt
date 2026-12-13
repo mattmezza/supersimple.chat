@@ -71,7 +71,13 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun ChatConversationScreen(state: ChatUiState, scope: ChatScope, focus: Long, onAction: (ChatAction) -> Unit) {
+internal fun ChatConversationScreen(
+    state: ChatUiState,
+    scope: ChatScope,
+    focus: Long,
+    minimizedCall: (@Composable () -> Unit)?,
+    onAction: (ChatAction) -> Unit,
+) {
     val conversation = state.conversation?.takeIf { it.id == scope.conversationId }
     val thread = scope.threadId > 0
     val timeline = state.timeline
@@ -267,6 +273,7 @@ internal fun ChatConversationScreen(state: ChatUiState, scope: ChatScope, focus:
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 if (timeline.loading) CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp)
                 else ChatEmpty(Icons.Outlined.ErrorOutline, "Conversation unavailable", timeline.error, "Try again", reload)
+                minimizedCall?.invoke()
             }
             return@Column
         }
@@ -389,6 +396,7 @@ internal fun ChatConversationScreen(state: ChatUiState, scope: ChatScope, focus:
                     modifier = Modifier.align(Alignment.Center),
                 )
             }
+            minimizedCall?.invoke()
         }
         val scheduled = state.scheduled.filter { it.threadId == scope.threadId }
         if (scheduled.isNotEmpty()) ScheduledStrip(scheduled, draft, scope, state.online, onAction)

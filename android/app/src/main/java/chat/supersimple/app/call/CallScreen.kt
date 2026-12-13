@@ -10,14 +10,10 @@ import android.media.RingtoneManager
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
-import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.customtabs.CustomTabsIntent
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,16 +23,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BluetoothAudio
 import androidx.compose.material.icons.outlined.Call
@@ -57,7 +48,6 @@ import androidx.compose.material.icons.outlined.VideocamOff
 import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -79,23 +69,18 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
@@ -106,17 +91,14 @@ import chat.supersimple.app.data.ChatApi
 import com.github.mattmezza.videocalls.android.CallStatus
 import com.github.mattmezza.videocalls.android.CameraTile
 import com.github.mattmezza.videocalls.android.TrackKind
-import com.github.mattmezza.videocalls.android.VideocallsRoom
 import kotlinx.coroutines.delay
 import org.json.JSONArray
-import org.webrtc.RendererCommon
-import org.webrtc.SurfaceViewRenderer
-import org.webrtc.VideoTrack
 
 @Composable
-fun CallOverlay(
+internal fun CallOverlay(
     controller: CallController,
-    onOpenThread: ((workspace: Long, channel: Long, thread: Long) -> Unit)? = null,
+    onOpenThread: (workspace: Long, channel: Long, thread: Long) -> Unit,
+    content: @Composable (minimizedCall: (@Composable () -> Unit)?) -> Unit,
 ) {
     val view by controller.state.collectAsStateWithLifecycle()
     val request = view.request
@@ -148,24 +130,14 @@ fun CallOverlay(
             controller.clearMessage()
         }
     }
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        if (request != null && view.minimized) {
-            Card(Modifier.fillMaxWidth().safeDrawingPadding().padding(12.dp)) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val preview = view.media.remoteVideo.firstOrNull { it.kind == TrackKind.SCREEN }?.track
-                        ?: view.media.remoteVideo.firstOrNull()?.track
-                        ?: view.media.localCamera
-                    val engine = view.engine
-                    if (preview != null && engine != null) CallVideo(engine, preview, Modifier.size(56.dp))
-                    Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                        Text(request.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(status(view), style = MaterialTheme.typography.labelMedium)
-                    }
-                    TextButton(onClick = { controller.minimize(false) }) { Text("Return") }
-                    CallButton(Icons.Outlined.CallEnd, "Leave call", controller::leave, tint = MaterialTheme.colorScheme.error)
-                }
-            }
+    var minimizedPosition by remember(request) { mutableStateOf(Offset(1f, 1f)) }
+    val minimizedCall: (@Composable () -> Unit)? = if (request != null && view.minimized) {
+        {
+            MinimizedCall(controller, view, request.title, minimizedPosition) { minimizedPosition = it }
         }
+    } else null
+    content(minimizedCall)
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
         SnackbarHost(snackbar, Modifier.safeDrawingPadding())
     }
     if (request != null && !view.minimized) {
@@ -196,7 +168,7 @@ private fun CallScreen(
     controller: CallController,
     view: CallView,
     request: CallRequest,
-    onOpenThread: ((Long, Long, Long) -> Unit)?,
+    onOpenThread: (Long, Long, Long) -> Unit,
 ) {
     val context = LocalContext.current
     var showMore by remember { mutableStateOf(false) }
@@ -224,7 +196,9 @@ private fun CallScreen(
     val remoteScreen = view.media.remoteVideo.firstOrNull { it.kind == TrackKind.SCREEN }
     val screen = view.media.localScreen ?: remoteScreen?.track
     val screenId = if (view.media.localScreen != null) view.self else remoteScreen?.participantId
-    val participantIds = view.media.participants.map { it.id }.filterNot { it == view.self }
+    val remoteParticipants = view.media.participants.filterNot { it.id == view.self }
+    val participantIds = remoteParticipants.map { it.id } + listOfNotNull(view.self)
+    val videoLayout = view.video || view.media.localCamera != null || remoteParticipants.any { it.camera }
     val recordings = view.people.values.filter { it.recording }.joinToString { it.name }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 14.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -260,33 +234,32 @@ private fun CallScreen(
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Button(onClick = controller::retry) { Text("Try again") }
             }
-        } else if (engine == null || (!connected && participantIds.isEmpty())) {
+        } else if (engine == null || (!connected && remoteParticipants.isEmpty())) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         } else {
-            Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (screen != null && screenId != null) {
-                    ScreenTile(engine, screen, screenId, view.strokes[screenId].orEmpty(), annotate,
-                        onStroke = { controller.annotate(screenId, it) }, modifier = Modifier.weight(1f))
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val tile: @Composable (String, Modifier) -> Unit = { id, modifier ->
+                    val local = id == view.self
+                    val person = view.people[id]
+                    val track = if (local) view.media.localCamera else view.media.remoteVideo.firstOrNull {
+                        it.participantId == id && it.kind == TrackKind.CAMERA
+                    }?.track
+                    val member = remoteParticipants.firstOrNull { it.id == id }
+                    ParticipantTile(engine, track, if (local) "You" else person?.name ?: "Participant",
+                        if (local) view.media.microphone else member?.audio == true,
+                        view.media.speaker == id, local && view.media.frontCamera, modifier,
+                        if (view.canEnd && !local && person != null) ({ confirmRemove = person }) else null)
                 }
-                LazyColumn(if (screen == null) Modifier.weight(1f).fillMaxWidth()
-                    else Modifier.height(142.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items((listOfNotNull(view.self) + participantIds).chunked(2)) { pair ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            pair.forEach { id ->
-                                val local = id == view.self
-                                val person = view.people[id]
-                                val track = if (local) view.media.localCamera else
-                                    view.media.remoteVideo.firstOrNull { it.participantId == id && it.kind == TrackKind.CAMERA }?.track
-                                val member = view.media.participants.firstOrNull { it.id == id }
-                                ParticipantTile(engine, track, if (local) "You" else person?.name ?: "Participant",
-                                    if (local) view.media.microphone else member?.audio == true,
-                                    view.media.speaker == id, local && view.media.frontCamera,
-                                    Modifier.weight(1f),
-                                    if (view.canEnd && !local && person != null) ({ confirmRemove = person }) else null)
-                            }
+                if (screen != null && screenId != null) {
+                    val stripHeight = minOf(124.dp, maxHeight / 3)
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ScreenTile(engine, screen, screenId, view.strokes[screenId].orEmpty(), annotate,
+                            onStroke = { controller.annotate(screenId, it) }, modifier = Modifier.weight(1f))
+                        if (participantIds.isNotEmpty() && stripHeight >= 48.dp) {
+                            ParticipantStrip(participantIds, stripHeight, tile)
                         }
                     }
-                }
+                } else ParticipantGrid(participantIds, videoLayout, tile)
             }
         }
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
@@ -311,7 +284,7 @@ private fun CallScreen(
             if (screen != null) CallButton(Icons.Outlined.Draw, if (annotate) "Stop drawing" else "Draw on screen",
                 { annotate = !annotate }, tint = if (annotate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
             val thread = view.thread
-            if (onOpenThread != null && thread != null) CallButton(Icons.Outlined.ChatBubbleOutline, "Open call chat", {
+            if (thread != null) CallButton(Icons.Outlined.ChatBubbleOutline, "Open call chat", {
                 controller.minimize(true)
                 onOpenThread(request.workspace, request.channel, thread)
             })
@@ -407,127 +380,7 @@ private val AudioRouteKind.icon: ImageVector
     }
 
 @Composable
-private fun ParticipantTile(
-    engine: VideocallsRoom,
-    track: VideoTrack?,
-    name: String,
-    microphone: Boolean,
-    speaking: Boolean,
-    mirror: Boolean,
-    modifier: Modifier,
-    onRemove: (() -> Unit)?,
-) {
-    Box(modifier.height(138.dp).clip(RoundedCornerShape(14.dp)).background(
-        when {
-            track != null -> Color.Black
-            speaking -> MaterialTheme.colorScheme.tertiaryContainer
-            else -> MaterialTheme.colorScheme.surfaceVariant
-        }),
-        contentAlignment = Alignment.Center) {
-        if (track == null) Text(name.split(' ').take(2).mapNotNull { it.firstOrNull() }.joinToString(""),
-            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.headlineMedium)
-        else {
-            var aspect by remember(track) { mutableStateOf(16f / 9f) }
-            BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                val height = minOf(maxHeight, maxWidth / aspect)
-                CallVideo(engine, track, Modifier.width(height * aspect).height(height), mirror, onAspect = { aspect = it })
-            }
-        }
-        Row(Modifier.align(Alignment.BottomStart).padding(6.dp).clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.surface).padding(horizontal = 6.dp, vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            if (!microphone) Icon(Icons.Outlined.MicOff, "Muted", Modifier.size(16.dp))
-            Text(name, Modifier.padding(start = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.labelMedium)
-        }
-        if (onRemove != null) {
-            Box(Modifier.align(Alignment.TopEnd).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surface)) {
-                CallButton(Icons.Outlined.MoreVert, "Remove $name", onRemove)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ScreenTile(
-    engine: VideocallsRoom,
-    track: VideoTrack,
-    screenId: String,
-    strokes: List<Stroke>,
-    annotating: Boolean,
-    onStroke: (Stroke) -> Unit,
-    modifier: Modifier,
-) {
-    var aspect by remember(track) { mutableStateOf(16f / 9f) }
-    BoxWithConstraints(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.Black),
-        contentAlignment = Alignment.Center) {
-        val height = minOf(maxHeight, maxWidth / aspect)
-        Box(Modifier.width(height * aspect).height(height)) {
-            CallVideo(engine, track, Modifier.fillMaxSize(), onAspect = { aspect = it })
-            Canvas(Modifier.fillMaxSize().then(if (annotating) Modifier.pointerInput(screenId) {
-                var previous = Offset.Zero
-                var end = Offset.Zero
-                var sent = 0L
-                fun draw(to: Offset) {
-                    if (previous == to) return
-                    onStroke(Stroke((previous.x / size.width).coerceIn(0f, 1f), (previous.y / size.height).coerceIn(0f, 1f),
-                        (to.x / size.width).coerceIn(0f, 1f), (to.y / size.height).coerceIn(0f, 1f)))
-                    previous = to
-                }
-                detectDragGestures(onDragStart = { start -> previous = start; end = start }, onDragEnd = { draw(end) }) { change, _ ->
-                    end = change.position
-                    val now = SystemClock.uptimeMillis()
-                    if (now - sent >= 34) { draw(end); sent = now }
-                    change.consume()
-                }
-            } else Modifier)) {
-                for (stroke in strokes) drawLine(Color(0xFFE7468E),
-                    start = Offset(stroke.fromX * size.width, stroke.fromY * size.height),
-                    end = Offset(stroke.toX * size.width, stroke.toY * size.height),
-                    strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
-            }
-        }
-    }
-}
-
-@Composable
-private fun CallVideo(
-    engine: VideocallsRoom,
-    track: VideoTrack,
-    modifier: Modifier = Modifier,
-    mirror: Boolean = false,
-    onAspect: ((Float) -> Unit)? = null,
-) {
-    val context = LocalContext.current
-    val currentAspect by rememberUpdatedState(onAspect)
-    val renderer = remember(engine, track) {
-        SurfaceViewRenderer(context).apply {
-            init(engine.eglContext, object : RendererCommon.RendererEvents {
-                override fun onFirstFrameRendered() = Unit
-                override fun onFrameResolutionChanged(width: Int, height: Int, rotation: Int) {
-                    if (width > 0 && height > 0) {
-                        val aspect = if (rotation % 180 == 0) width.toFloat() / height else height.toFloat() / width
-                        post { currentAspect?.invoke(aspect) }
-                    }
-                }
-            })
-            setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
-        }
-    }
-    DisposableEffect(renderer, track) {
-        runCatching { track.addSink(renderer) }
-        onDispose {
-            runCatching { track.removeSink(renderer) }
-            renderer.release()
-        }
-    }
-    androidx.compose.runtime.key(renderer) {
-        AndroidView(factory = { renderer }, modifier = modifier, update = { it.setMirror(mirror) })
-    }
-}
-
-@Composable
-private fun CallButton(icon: ImageVector, label: String, onClick: () -> Unit, enabled: Boolean = true,
+internal fun CallButton(icon: ImageVector, label: String, onClick: () -> Unit, enabled: Boolean = true,
     tint: Color = MaterialTheme.colorScheme.onSurface) {
     IconButton(onClick = onClick, enabled = enabled) { Icon(icon, label, tint = if (enabled) tint else tint.copy(alpha = .38f)) }
 }
@@ -595,7 +448,7 @@ fun IncomingCallOverlay(
         })
 }
 
-private fun status(view: CallView): String = when (view.media.status) {
+internal fun status(view: CallView): String = when (view.media.status) {
     CallStatus.CONNECTING -> "Connecting…"
     CallStatus.CONNECTED -> if (view.video) "Video call" else "Voice call"
     CallStatus.RECONNECTING -> "Reconnecting…"

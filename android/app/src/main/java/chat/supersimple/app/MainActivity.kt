@@ -19,8 +19,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -107,43 +109,50 @@ class MainActivity : ComponentActivity() {
                             state.signedIn -> {
                                 val panel = state.panel
                                 val workspace = state.chat.workspace
-                                Box(Modifier.fillMaxSize().background(ChatNavy)
-                                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))) {
-                                    Surface(Modifier.fillMaxSize()) {
-                                        CompositionLocalProvider(LocalChatImageLoader provides imageLoader) {
-                                            if (panel == null || workspace == null || panel.panel == ChatPanel.SignOut) {
-                                                ChatScreen(state.chat) { action -> dispatch(api, state, action) }
-                                            }
-                                            if (panel != null && workspace != null) {
-                                                BackHandler { model.back() }
-                                                PanelScreen(
-                                                    panel = panel.panel.name,
-                                                    workspace = workspace.id,
-                                                    workspaceName = workspace.name,
-                                                    workspaces = state.chat.workspaces,
-                                                    api = api,
-                                                    id = panel.id,
-                                                    onBack = model::back,
-                                                    onOpenConversation = { model.navigateTo(workspace.id, it) },
-                                                    onOpenMessage = { channel, message ->
-                                                        model.navigateTo(workspace.id, channel, message = message)
-                                                    },
-                                                    onOpenThread = { channel, thread, message ->
-                                                        model.navigateTo(workspace.id, channel, thread, message)
-                                                    },
-                                                    onOpenWorkspaceMessage = model::navigateTo,
-                                                    recentConversationIds = state.recentConversations,
-                                                    onSignOut = model::signOut,
-                                                    onChangeServer = { model.chooseServer(true) },
-                                                    notificationsEnabled = state.notifications &&
-                                                        ActivityNotifications.allowed(this@MainActivity),
-                                                    onNotificationsChange = ::setNotifications,
-                                                    pushStatus = pushStatus,
-                                                    onChooseDistributor = {
-                                                        UnifiedPushNotifications.pick(this@MainActivity, api,
-                                                            state.chat.me?.id ?: 0)
-                                                    },
-                                                )
+                                CallOverlay(model.calls, onOpenThread = { work, channel, thread ->
+                                    model.navigateTo(work, channel, thread)
+                                }) { minimizedCall ->
+                                    Box(Modifier.fillMaxSize().background(ChatNavy)
+                                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))) {
+                                        Surface(Modifier.fillMaxSize()) {
+                                            CompositionLocalProvider(LocalChatImageLoader provides imageLoader) {
+                                                if (panel == null || workspace == null || panel.panel == ChatPanel.SignOut) {
+                                                    ChatScreen(state.chat, minimizedCall) { action -> dispatch(api, state, action) }
+                                                }
+                                                if (panel != null && workspace != null) {
+                                                    BackHandler { model.back() }
+                                                    PanelScreen(
+                                                        panel = panel.panel.name,
+                                                        workspace = workspace.id,
+                                                        workspaceName = workspace.name,
+                                                        workspaces = state.chat.workspaces,
+                                                        api = api,
+                                                        id = panel.id,
+                                                        onBack = model::back,
+                                                        onOpenConversation = { model.navigateTo(workspace.id, it) },
+                                                        onOpenMessage = { channel, message ->
+                                                            model.navigateTo(workspace.id, channel, message = message)
+                                                        },
+                                                        onOpenThread = { channel, thread, message ->
+                                                            model.navigateTo(workspace.id, channel, thread, message)
+                                                        },
+                                                        onOpenWorkspaceMessage = model::navigateTo,
+                                                        recentConversationIds = state.recentConversations,
+                                                        onSignOut = model::signOut,
+                                                        onChangeServer = { model.chooseServer(true) },
+                                                        notificationsEnabled = state.notifications &&
+                                                            ActivityNotifications.allowed(this@MainActivity),
+                                                        onNotificationsChange = ::setNotifications,
+                                                        pushStatus = pushStatus,
+                                                        onChooseDistributor = {
+                                                            UnifiedPushNotifications.pick(this@MainActivity, api,
+                                                                state.chat.me?.id ?: 0)
+                                                        },
+                                                    )
+                                                    if (panel.panel != ChatPanel.SignOut && minimizedCall != null) {
+                                                        Box(Modifier.fillMaxSize().imePadding().safeDrawingPadding()) { minimizedCall() }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -153,7 +162,6 @@ class MainActivity : ComponentActivity() {
                                         channelTitle = { id -> state.chat.conversations.firstOrNull { it.id == id }?.name ?: "Call" },
                                         sound = state.callSound)
                                 }
-                                CallOverlay(model.calls) { work, channel, thread -> model.navigateTo(work, channel, thread) }
                             }
                             state.ready -> {
                                 BackHandler(enabled = state.authPath != "/login") { model.openAuth() }

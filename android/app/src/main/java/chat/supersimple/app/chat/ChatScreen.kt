@@ -28,7 +28,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun ChatScreen(state: ChatUiState, onAction: (ChatAction) -> Unit) {
+fun ChatScreen(
+    state: ChatUiState,
+    minimizedCall: (@Composable () -> Unit)? = null,
+    onAction: (ChatAction) -> Unit,
+) {
     val action = rememberUpdatedState(onAction)
     val saved = rememberSaveableStateHolder()
     val snackbar = remember { SnackbarHostState() }
@@ -60,15 +64,17 @@ fun ChatScreen(state: ChatUiState, onAction: (ChatAction) -> Unit) {
                 when (val destination = state.destination) {
                     ChatDestination.Home -> saved.SaveableStateProvider("home:$workspaceKey") {
                         ChatHome(state, onAction)
+                        minimizedCall?.invoke()
                     }
                     ChatDestination.Search -> saved.SaveableStateProvider("search:$workspaceKey") {
                         ChatSearchScreen(state.search, state.workspace?.name.orEmpty(), onAction)
+                        minimizedCall?.invoke()
                     }
                     is ChatDestination.Conversation -> saved.SaveableStateProvider("chat:$workspaceKey:${destination.id}") {
-                        ChatConversationScreen(state, ChatScope(destination.id), destination.messageId, onAction)
+                        ChatConversationScreen(state, ChatScope(destination.id), destination.messageId, minimizedCall, onAction)
                     }
                     is ChatDestination.Thread -> saved.SaveableStateProvider("thread:$workspaceKey:${destination.id}:${destination.threadId}") {
-                        ChatConversationScreen(state, ChatScope(destination.id, destination.threadId), destination.messageId, onAction)
+                        ChatConversationScreen(state, ChatScope(destination.id, destination.threadId), destination.messageId, minimizedCall, onAction)
                     }
                 }
                 if (state.workspace == null && !state.loading && !state.online) {
