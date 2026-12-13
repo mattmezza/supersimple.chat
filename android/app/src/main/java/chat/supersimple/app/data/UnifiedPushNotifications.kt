@@ -14,7 +14,6 @@ import android.os.Build
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
-import androidx.core.app.Person
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.Data
@@ -320,13 +319,19 @@ internal object UnifiedPushNotifications {
             val open = PendingIntent.getActivity(app, 0, Intent(Intent.ACTION_VIEW, base, app, MainActivity::class.java),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             createCallChannel(app)
-            val caller = Person.Builder().setName(entry.optString("name").ifBlank { "Super Simple Chat" }).build()
+            val caller = entry.optString("name").ifBlank { "Super Simple Chat" }
+            val mode = if (entry.optString("mode") == "video") "video" else "voice"
+            val conversation = if (entry.optInt("group_dm") == 1) "group " else ""
+            // A background invitation precedes the foreground service for the joined call.
             val notice = NotificationCompat.Builder(app, CallChannel)
                 .setSmallIcon(R.drawable.ic_chat_notification)
-                .setStyle(NotificationCompat.CallStyle.forIncomingCall(caller, decline, answer)
-                    .setIsVideo(entry.optString("mode") == "video"))
+                .setContentTitle(caller)
+                .setContentText("Incoming ${conversation}$mode call")
                 .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setContentIntent(open)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Decline", decline)
+                .addAction(android.R.drawable.sym_action_call, "Answer", answer)
                 .setAutoCancel(true)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setPublicVersion(NotificationCompat.Builder(app, CallChannel)
@@ -341,8 +346,8 @@ internal object UnifiedPushNotifications {
                 if (!matches(app, api, current) || !invite.valid(now()) || !canNotify(app) || hasCallProof(app, invite))
                     return@withLock
                 // A live token suppresses duplicate alerts, including after the notification is dismissed.
-                saveCallProof(app, invite, "${current.instance}:$answerToken")
                 NotificationManagerCompat.from(app).notify(invite.room, CallNotification, notice)
+                saveCallProof(app, invite, "${current.instance}:$answerToken")
             }
         }
     }
