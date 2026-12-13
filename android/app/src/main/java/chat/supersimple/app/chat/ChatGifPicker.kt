@@ -1,22 +1,33 @@
 package chat.supersimple.app.chat
 
 import android.net.Uri
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -97,16 +108,22 @@ internal fun ChatGifPreview(
         }
     }
 
+    val colors = MaterialTheme.colorScheme
+    val quiet = ButtonDefaults.textButtonColors(contentColor = colors.onSurfaceVariant)
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        color = colors.surface, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, colors.outlineVariant),
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp).widthIn(max = 272.dp).fillMaxWidth(),
     ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Only visible to you", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Outlined.Lock, null, Modifier.size(13.dp), colors.onSurfaceVariant)
+                Text("Only visible to you", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                ChatIconButton(Icons.Outlined.Close, "Dismiss GIF preview", onDismiss, enabled = !sending)
+            }
             val selected = selection
             if (selected != null) {
                 KlipyImage(selected.gif.url, selected.gif.title.ifBlank { "GIF from KLIPY" },
-                    Modifier.widthIn(max = 240.dp).heightIn(max = 136.dp).clip(RoundedCornerShape(6.dp)), ContentScale.Fit)
+                    Modifier.fillMaxWidth().height(136.dp).clip(RoundedCornerShape(8.dp)).background(colors.surfaceContainer), ContentScale.Fit)
                 KlipyAttribution(selected.gif.credit)
             }
             val status = when {
@@ -116,30 +133,38 @@ internal fun ChatGifPreview(
                 else -> ""
             }
             if (status.isNotEmpty()) Text(status, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                color = if (error.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (error.isNotEmpty()) colors.error else colors.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (!busy || selected != null) {
-                    TextButton(enabled = !busy && !sending, onClick = {
-                        if (choices.isEmpty() || choices.first().expires <= System.currentTimeMillis() / 1000) {
-                            busy = true
-                            request++
-                        } else randomize()
-                    }) { Text(if (selected == null) "Try again" else "Randomize") }
-                    TextButton({ picker = true }, enabled = !busy && !sending) { Text("Open picker") }
+            if (!busy || selected != null) {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Row {
+                        TextButton(
+                            enabled = !busy && !sending, colors = quiet, contentPadding = PaddingValues(horizontal = 8.dp),
+                            onClick = {
+                                if (choices.isEmpty() || choices.first().expires <= System.currentTimeMillis() / 1000) {
+                                    busy = true
+                                    request++
+                                } else randomize()
+                            },
+                        ) {
+                            Icon(Icons.Outlined.Refresh, null, Modifier.padding(end = 4.dp).size(16.dp))
+                            Text(if (selected == null) "Try again" else "Shuffle")
+                        }
+                        TextButton({ picker = true }, enabled = !busy && !sending, colors = quiet,
+                            contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Browse") }
+                    }
+                    if (selected != null) {
+                        Button(enabled = !busy && !sending, contentPadding = PaddingValues(horizontal = 14.dp), onClick = {
+                                sending = true
+                                error = ""
+                                val nonce = nonces.getOrPut(selected) { UUID.randomUUID().toString() }
+                                onAction(ChatAction.SendGif(scope, selected, selectedQuery, nonce) { sent ->
+                                    sending = false
+                                    if (sent) onDismiss() else error = "Couldn’t send this GIF. Try again."
+                                })
+                            }) { Text(if (sending) "Sending…" else "Send") }
+                    }
                 }
-                if (selected != null) {
-                    Button(enabled = !busy && !sending, onClick = {
-                        sending = true
-                        error = ""
-                        val nonce = nonces.getOrPut(selected) { UUID.randomUUID().toString() }
-                        onAction(ChatAction.SendGif(scope, selected, selectedQuery, nonce) { sent ->
-                            sending = false
-                            if (sent) onDismiss() else error = "Couldn’t send this GIF. Try again."
-                        })
-                    }) { Text(if (sending) "Sending…" else "Send GIF") }
-                }
-                TextButton(onDismiss, enabled = !sending) { Text("Cancel") }
             }
         }
     }

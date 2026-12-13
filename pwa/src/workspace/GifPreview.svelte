@@ -58,11 +58,16 @@
 </script>
 
 <section class="gif-preview" aria-label="GIF preview" tabindex="-1" bind:this={panel}>
-  <strong>Only visible to you</strong>
+  <header class="preview-header">
+    <span class="privacy"><i class="icon i-lock" aria-hidden="true"></i>Only visible to you</span>
+    <button type="button" class="icon-button dismiss" aria-label="Dismiss GIF preview" title="Dismiss" onclick={close} disabled={sending}>
+      <i class="icon i-x" aria-hidden="true"></i>
+    </button>
+  </header>
   {#if selection}
     {@const choice = selection.choice}
     <figure>
-      <picture>
+      <picture class="preview-media">
         {#if choice.still}<source srcset={choice.still} media="(prefers-reduced-motion: reduce)">{/if}
         <img src={choice.gif.url} width={choice.gif.width} height={choice.gif.height} alt={choice.gif.title || "GIF from KLIPY"}
           referrerpolicy="no-referrer">
@@ -73,16 +78,20 @@
   {#if busy}<p role="status">Loading GIFs…</p>
   {:else if !selection && !error}<p role="status">No GIFs found.</p>{/if}
   {#if error}<p class="gif-error" role="alert">{error}</p>{/if}
-  <div class="actions">
-    {#if !busy || selection}
-      <button type="button" class="secondary" onclick={randomize} disabled={busy || sending}>{selection ? "Randomize" : "Try again"}</button>
-      <button type="button" class="secondary" bind:this={pickerButton} onclick={() => picker = true} disabled={busy || sending}>Open picker</button>
-    {/if}
-    {#if selection}
-      <button type="button" class="primary" onclick={share} disabled={busy || sending}>{sending ? "Sending…" : "Send GIF"}</button>
-    {/if}
-    <button type="button" class="secondary cancel" onclick={close} disabled={sending}>Cancel</button>
-  </div>
+  {#if !busy || selection}
+    <footer class="actions">
+      <button type="button" class="quiet" onclick={randomize} disabled={busy || sending}>
+        <i class="icon i-rotate-ccw" aria-hidden="true"></i>{selection ? "Shuffle" : "Try again"}
+      </button>
+      <button type="button" class="quiet" aria-haspopup="dialog" title="Browse GIFs" bind:this={pickerButton}
+        onclick={() => picker = true} disabled={busy || sending}>Browse</button>
+      {#if selection}
+        <button type="button" class="primary send" aria-label={sending ? undefined : "Send GIF"} onclick={share} disabled={busy || sending}>
+          {sending ? "Sending…" : "Send"}
+        </button>
+      {/if}
+    </footer>
+  {/if}
 </section>
 
 {#if picker}
@@ -91,14 +100,26 @@
 {/if}
 
 <style>
-  .gif-preview { display: grid; justify-items: start; gap: .45rem; margin-bottom: .5rem; padding: .5rem .75rem;
-    border-inline-start: 3px solid var(--brand); background: var(--soft); }
-  strong, figcaption { color: var(--muted); font-size: .75rem; }
+  .gif-preview { display: grid; gap: .375rem; inline-size: min(100%, 17rem); margin-block-end: .5rem; padding: .375rem .625rem .5rem;
+    border: 1px solid var(--line-strong); border-radius: var(--panel-radius, .75rem); background: var(--canvas); }
+  .preview-header { display: flex; justify-content: space-between; align-items: center; gap: .375rem; }
+  .privacy { display: flex; align-items: center; gap: .375rem; color: var(--muted); font-size: .75rem; font-weight: 600; }
+  .privacy .icon { font-size: .75rem; }
+  .dismiss { inline-size: 1.75rem; block-size: 1.75rem; }
+  .dismiss .icon { font-size: .875rem; }
   figure, p { margin: 0; }
-  img { display: block; width: auto; height: auto; max-width: 100%; max-height: min(25dvh, 10rem); border-radius: .45rem; }
-  figcaption { margin-top: .2rem; }
-  .actions { display: flex; flex-wrap: wrap; gap: .35rem; }
-  .actions button { padding-inline: .55rem; }
-  .cancel:not(:hover) { background: transparent; border-color: transparent; }
+  .preview-media { display: block; block-size: min(25dvh, 9rem); border-radius: .5rem; overflow: hidden; background: var(--soft); }
+  img { display: block; inline-size: 100%; block-size: 100%; object-fit: contain; }
+  figcaption { margin-block-start: .25rem; color: var(--muted-2); font-size: .6875rem; overflow-wrap: anywhere; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; }
+  .actions button { min-block-size: 2rem; padding: .25rem .5rem; font-size: .8125rem; }
+  .quiet { display: inline-flex; align-items: center; gap: .3125rem; border-radius: .375rem; color: var(--muted); font-weight: 600; }
+  .quiet .icon { font-size: .875rem; }
+  .quiet:hover { background: var(--soft); color: var(--text); }
+  .actions .send { margin-inline-start: auto; padding-inline: .75rem; }
   .gif-error { color: var(--danger); }
+  @media (pointer: coarse) {
+    .actions button { min-block-size: 2.75rem; }
+    .dismiss { inline-size: 2.75rem; block-size: 2.75rem; }
+  }
 </style>

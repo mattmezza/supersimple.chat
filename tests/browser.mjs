@@ -2665,20 +2665,20 @@ with sqlite3.connect(sys.argv[1]) as db:
     assert.equal(await gifPreview.getByText('Only visible to you').isVisible(),true);
     const firstGif=await gifPreview.getByRole('img').getAttribute('alt');
     assert.ok(gifChoices.some(choice=>choice.gif.title===firstGif));
-    await gifPreview.getByRole('button',{name:'Randomize'}).click();
+    await gifPreview.getByRole('button',{name:'Shuffle',exact:true}).click();
     assert.notEqual(await gifPreview.getByRole('img').getAttribute('alt'),firstGif);
     assert.equal(await owner.locator('#timeline .klipy-message').count(),0);
 
-    await gifPreview.getByRole('button',{name:'Open picker'}).click();
+    await gifPreview.getByRole('button',{name:'Browse',exact:true}).click();
     assert.equal(await gifPicker.getByRole('searchbox').inputValue(),'nice work');
     await gifPicker.getByRole('button',{name:'Close GIF picker'}).click();
-    await gifPreview.getByRole('button',{name:'Cancel'}).click();
+    await gifPreview.getByRole('button',{name:'Dismiss GIF preview'}).click();
     await gifPreview.waitFor({state:'hidden',...timeout});
     assert.deepEqual(gifSends,[]);
 
     await post(owner,'/gif');
     await gifPreview.getByRole('img').waitFor(timeout);
-    await gifPreview.getByRole('button',{name:'Open picker'}).click();
+    await gifPreview.getByRole('button',{name:'Browse',exact:true}).click();
     await gifPicker.getByRole('searchbox').fill('celebration');
     await gifPicker.getByRole('button',{name:'Celebration GIF'}).click();
     await gifPicker.getByRole('button',{name:'Use GIF'}).click();
