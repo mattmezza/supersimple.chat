@@ -20,9 +20,12 @@ demo: all
 image:
 	docker build --build-arg CHAT_VERSION="$(if $(VERSION),$(VERSION),dev-$(shell git rev-parse --short=12 HEAD))" -t supersimplechat:local .
 
-.PHONY: release
+.PHONY: release release-android
 release:
 	@./tools/release.sh "$(name)"
+
+release-android:
+	$(MAKE) -C android release name="$(name)"
 
 .PHONY: www-build www-check www-release
 www-build:

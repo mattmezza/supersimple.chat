@@ -20,6 +20,14 @@ The build uses the pinned Videocalls source under `vendor/videocalls`. To test c
 
 Run `make test` and `npm run test:browser` from the repository root when changing the app.
 
+## Release an APK
+
+Use `make release-android name=v0.1.0` from the repository root, or `make release name=v0.1.0` from `android/`. The command builds a signed APK, tags the pushed `main` commit as `android-v0.1.0`, and attaches the APK to that GitHub release.
+
+Authenticate the GitHub CLI and export `SSC_ANDROID_KEYSTORE` (the absolute path to the release keystore), `SSC_ANDROID_KEYSTORE_PASSWORD`, `SSC_ANDROID_KEY_ALIAS`, and `SSC_ANDROID_KEY_PASSWORD`. Use the same release signing key across versions so existing APK installations can update in place.
+
+For releases with an in-app announcement, add the notes to `pwa/src/release-notes.json` under the Android tag before releasing. Minor and patch version numbers can each range from 0 to 999.
+
 ## Connect to a server
 
 The app starts at `https://app.supersimple.chat`. Tap the server address on the sign-in screen to enter a self-hosted server's HTTPS address. While signed in, open Preferences to change servers. Each server keeps its own sign-in and recent conversations on the device.

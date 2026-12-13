@@ -7,6 +7,16 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val releaseVersion = providers.gradleProperty("sscAndroidVersion").orNull
+val releaseVersionCode = releaseVersion?.let { version ->
+    require(version.matches(Regex("(0|[1-9][0-9]{0,3})\\.(0|[1-9][0-9]{0,2})\\.(0|[1-9][0-9]{0,2})"))) {
+        "Use an Android release version with major.minor.patch and no leading zeros."
+    }
+    val (major, minor, patch) = version.split('.').map(String::toInt)
+    require(major <= 2099) { "Android release major versions can range from 0 to 2099." }
+    major * 1_000_000 + minor * 1_000 + patch + 1
+}
+
 android {
     namespace = "chat.supersimple.app"
     compileSdk { version = release(37) { minorApiLevel = 1 } }
@@ -15,9 +25,19 @@ android {
         applicationId = "chat.supersimple.app"
         minSdk = 26
         targetSdk { version = release(37) }
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = releaseVersionCode ?: 1
+        versionName = releaseVersion ?: "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    if (releaseVersion != null) {
+        val signing = signingConfigs.create("release") {
+            storeFile = file(providers.environmentVariable("SSC_ANDROID_KEYSTORE").get())
+            storePassword = providers.environmentVariable("SSC_ANDROID_KEYSTORE_PASSWORD").get()
+            keyAlias = providers.environmentVariable("SSC_ANDROID_KEY_ALIAS").get()
+            keyPassword = providers.environmentVariable("SSC_ANDROID_KEY_PASSWORD").get()
+        }
+        buildTypes.named("release") { signingConfig = signing }
     }
 
     buildFeatures { compose = true }
