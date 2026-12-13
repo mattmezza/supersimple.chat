@@ -5,6 +5,7 @@
 /exports/
 /uploads/
 /node_modules/
+/play-store/
 
 __pycache__/
 
