@@ -227,6 +227,11 @@ class MainActivity : ComponentActivity() {
             RETURN_TO_CALL -> model.calls.returnToCall()
             UnifiedPushNotifications.AnswerCallAction ->
                 UnifiedPushNotifications.takeAnswer(application as ChatApplication, intent)?.let(model::answerPushCall)
+            ActivityNotifications.OpenAction ->
+                ActivityNotifications.takeOpen(application as ChatApplication, intent)?.let { link ->
+                    model.calls.minimize(true)
+                    model.acceptLink(link)
+                }
             Intent.ACTION_VIEW -> {
                 val uri = intent.data
                 if (uri?.scheme == "chat.supersimple.app") model.completeSso(uri)

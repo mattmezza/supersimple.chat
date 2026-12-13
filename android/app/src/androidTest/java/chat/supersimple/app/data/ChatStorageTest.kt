@@ -1,7 +1,14 @@
 package chat.supersimple.app.data
 
+import android.graphics.Bitmap
 import androidx.test.platform.app.InstrumentationRegistry
+import chat.supersimple.app.ChatApplication
+import coil3.decode.DataSource
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import okhttp3.Cookie
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -13,6 +20,43 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatStorageTest {
+    @Test
+    fun reusesOnlyVersionedPhotosWithinTheSameSession() = runBlocking {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ChatApplication
+        val server = "https://android-photos.example.test/".toHttpUrl()
+        val image = File.createTempFile("avatar-fixture", ".png", app.cacheDir)
+        image.outputStream().use {
+            Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+        fun request(version: Int, cache: Boolean = true) = ImageRequest.Builder(app)
+            .data(image)
+            .memoryCacheKey("${server}w/1/avatars/2?v=$version")
+            .apply { if (cache) memoryCachePolicy(CachePolicy.ENABLED) }
+            .build()
+        try {
+            val api = ChatApi(server, app.storage)
+            saveCookie(api, server, "fixture-photo-account-a", future())
+            val first = app.imageLoader(api)
+            assertNotEquals(DataSource.MEMORY_CACHE, (first.execute(request(1)) as SuccessResult).dataSource)
+            assertEquals(DataSource.MEMORY_CACHE, (app.imageLoader(api).execute(request(1)) as SuccessResult).dataSource)
+            assertNotEquals(DataSource.MEMORY_CACHE, (first.execute(request(2)) as SuccessResult).dataSource)
+            repeat(2) {
+                assertNotEquals(DataSource.MEMORY_CACHE, (first.execute(request(3, false)) as SuccessResult).dataSource)
+            }
+
+            saveCookie(api, server, "fixture-photo-account-b", future())
+            val second = app.imageLoader(api)
+            assertTrue(first !== second)
+            assertNotEquals(DataSource.MEMORY_CACHE, (second.execute(request(1)) as SuccessResult).dataSource)
+            app.clearAccountImages()
+            assertTrue(second !== app.imageLoader(api))
+        } finally {
+            app.clearAccountImages()
+            app.storage.clear(server)
+            image.delete()
+        }
+    }
+
     @Test
     fun replacesPrivateStateWhenAnotherAccountSignsInAfterExpiry() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
