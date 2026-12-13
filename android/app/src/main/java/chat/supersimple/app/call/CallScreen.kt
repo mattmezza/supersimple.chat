@@ -4,12 +4,14 @@ import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.RingtoneManager
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.customtabs.CustomTabsIntent
@@ -32,18 +34,23 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BluetoothAudio
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.CallEnd
 import androidx.compose.material.icons.outlined.Cameraswitch
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.CloseFullscreen
 import androidx.compose.material.icons.outlined.Draw
+import androidx.compose.material.icons.outlined.Headset
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.ScreenShare
+import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.StopScreenShare
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.VideocamOff
@@ -54,9 +61,12 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -69,6 +79,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,6 +92,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -194,16 +206,14 @@ private fun CallScreen(
     var browserUnavailable by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf<CallPerson?>(null) }
     var annotate by remember { mutableStateOf(false) }
-    var bluetoothTarget by remember { mutableStateOf<Int?>(null) }
+    var missingPermission by remember { mutableStateOf<String?>(null) }
     val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) controller.microphone(true)
+        else missingPermission = "Microphone"
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) controller.camera(true)
-    }
-    val bluetooth = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) bluetoothTarget?.let { controller.selectRoute(it) }
-        bluetoothTarget = null
+        else missingPermission = "Camera"
     }
     val projection = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) result.data?.let { controller.shareScreen(it) }
@@ -227,8 +237,6 @@ private fun CallScreen(
             Box {
                 CallButton(Icons.Outlined.MoreVert, "More call options", { showMore = true })
                 DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
-                    DropdownMenuItem(text = { Text("Audio output") }, enabled = engine != null,
-                        onClick = { showMore = false; showDevices = true })
                     DropdownMenuItem(text = { Text("Switch camera") }, enabled = view.media.localCamera != null,
                         onClick = { showMore = false; controller.switchCamera() })
                     if (screenId != null) DropdownMenuItem(text = { Text("Clear annotations") },
@@ -246,7 +254,8 @@ private fun CallScreen(
             }
         }
         if (recordings.isNotBlank()) Text("Recording · $recordings", color = MaterialTheme.colorScheme.error)
-        (view.message ?: view.media.error)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        (view.message ?: view.media.error ?: view.media.microphoneError ?: view.media.audioOutputError)
+            ?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (view.media.status == CallStatus.FAILED) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Button(onClick = controller::retry) { Text("Try again") }
@@ -306,25 +315,31 @@ private fun CallScreen(
                 controller.minimize(true)
                 onOpenThread(request.workspace, request.channel, thread)
             })
-            CallButton(Icons.Outlined.VolumeUp, "Audio output", { showDevices = true }, enabled = engine != null)
+            val output = view.audioOutput.selected
+            CallButton(output?.kind?.icon ?: Icons.Outlined.VolumeUp,
+                output?.let { "Audio output: ${it.label}" } ?: "Audio output",
+                { showDevices = true }, enabled = engine != null)
             CallButton(Icons.Outlined.CallEnd, "Leave call", controller::leave, tint = MaterialTheme.colorScheme.error)
         }
     }
-    if (showDevices) AlertDialog(onDismissRequest = { showDevices = false }, title = { Text("Audio output") },
-        text = {
-            Column {
-                controller.routes().forEach { device ->
-                    TextButton(onClick = {
-                        if (controller.selectRoute(device.id) == false && Build.VERSION.SDK_INT >= 31 &&
-                            !context.permitted(Manifest.permission.BLUETOOTH_CONNECT)) {
-                            bluetoothTarget = device.id
-                            bluetooth.launch(Manifest.permission.BLUETOOTH_CONNECT)
-                        }
-                        showDevices = false
-                    }) { Text(device.label) }
-                }
-            }
-        }, confirmButton = { TextButton(onClick = { showDevices = false }) { Text("Done") } })
+    if (showDevices) AudioOutputSheet(view.audioOutput, { showDevices = false }) { id ->
+        if (controller.selectRoute(id)) showDevices = false
+    }
+    missingPermission?.let { permission ->
+        AlertDialog(
+            onDismissRequest = { missingPermission = null },
+            title = { Text("$permission access") },
+            text = { Text("Allow ${permission.lowercase()} access in Android settings to use it in a call.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", context.packageName, null)))
+                    missingPermission = null
+                }) { Text("Open settings") }
+            },
+            dismissButton = { TextButton(onClick = { missingPermission = null }) { Text("Cancel") } },
+        )
+    }
     if (openInBrowser) AlertDialog(
         onDismissRequest = { openInBrowser = false },
         title = { Text("Open conversation in browser?") },
@@ -360,6 +375,38 @@ private fun CallScreen(
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
+private fun AudioOutputSheet(output: CallAudioOutput, onDismiss: () -> Unit, select: (Int) -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Text("Audio output", style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.padding(start = 24.dp, top = 4.dp, bottom = 12.dp))
+        if (output.routes.isEmpty()) {
+            Text("No audio outputs are available.", Modifier.padding(horizontal = 24.dp, vertical = 12.dp))
+        }
+        Column(Modifier.fillMaxWidth().selectableGroup().padding(bottom = 16.dp)) {
+            output.routes.forEach { route ->
+                val selected = route.id == output.selected?.id
+                Row(Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton, onClick = { select(route.id) })
+                    .padding(horizontal = 24.dp, vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(route.kind.icon, contentDescription = null)
+                    Text(route.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    RadioButton(selected, onClick = null)
+                }
+            }
+        }
+    }
+}
+
+private val AudioRouteKind.icon: ImageVector
+    get() = when (this) {
+        AudioRouteKind.PHONE -> Icons.Outlined.Smartphone
+        AudioRouteKind.SPEAKER -> Icons.Outlined.VolumeUp
+        AudioRouteKind.HEADSET -> Icons.Outlined.Headset
+        AudioRouteKind.BLUETOOTH -> Icons.Outlined.BluetoothAudio
+    }
+
+@Composable
 private fun ParticipantTile(
     engine: VideocallsRoom,
     track: VideoTrack?,
@@ -371,11 +418,21 @@ private fun ParticipantTile(
     onRemove: (() -> Unit)?,
 ) {
     Box(modifier.height(138.dp).clip(RoundedCornerShape(14.dp)).background(
-        if (speaking && track == null) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceVariant),
+        when {
+            track != null -> Color.Black
+            speaking -> MaterialTheme.colorScheme.tertiaryContainer
+            else -> MaterialTheme.colorScheme.surfaceVariant
+        }),
         contentAlignment = Alignment.Center) {
         if (track == null) Text(name.split(' ').take(2).mapNotNull { it.firstOrNull() }.joinToString(""),
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.headlineMedium)
-        else CallVideo(engine, track, Modifier.fillMaxSize(), mirror, fill = true)
+        else {
+            var aspect by remember(track) { mutableStateOf(16f / 9f) }
+            BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                val height = minOf(maxHeight, maxWidth / aspect)
+                CallVideo(engine, track, Modifier.width(height * aspect).height(height), mirror, onAspect = { aspect = it })
+            }
+        }
         Row(Modifier.align(Alignment.BottomStart).padding(6.dp).clip(RoundedCornerShape(8.dp))
             .background(MaterialTheme.colorScheme.surface).padding(horizontal = 6.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -439,10 +496,10 @@ private fun CallVideo(
     track: VideoTrack,
     modifier: Modifier = Modifier,
     mirror: Boolean = false,
-    fill: Boolean = false,
     onAspect: ((Float) -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val currentAspect by rememberUpdatedState(onAspect)
     val renderer = remember(engine, track) {
         SurfaceViewRenderer(context).apply {
             init(engine.eglContext, object : RendererCommon.RendererEvents {
@@ -450,12 +507,11 @@ private fun CallVideo(
                 override fun onFrameResolutionChanged(width: Int, height: Int, rotation: Int) {
                     if (width > 0 && height > 0) {
                         val aspect = if (rotation % 180 == 0) width.toFloat() / height else height.toFloat() / width
-                        post { onAspect?.invoke(aspect) }
+                        post { currentAspect?.invoke(aspect) }
                     }
                 }
             })
-            setScalingType(if (fill) RendererCommon.ScalingType.SCALE_ASPECT_FILL else RendererCommon.ScalingType.SCALE_ASPECT_FIT)
-            setEnableHardwareScaler(true)
+            setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
         }
     }
     DisposableEffect(renderer, track) {

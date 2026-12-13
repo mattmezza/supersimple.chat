@@ -19,6 +19,8 @@ internal const val RETURN_TO_CALL = "chat.supersimple.app.RETURN_TO_CALL"
 
 /** Owns the foreground lifetime of an active call's audio. */
 class CallProgressService : Service() {
+    private var instance: String? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -32,6 +34,7 @@ class CallProgressService : Service() {
             call.hangUp()
             return START_NOT_STICKY
         }
+        instance = call.instance
         val manager = checkNotNull(getSystemService(NotificationManager::class.java))
         manager.createNotificationChannel(NotificationChannel(Channel, "Ongoing calls", NotificationManager.IMPORTANCE_LOW))
         val open = Intent(this, MainActivity::class.java).setAction(RETURN_TO_CALL)
@@ -53,16 +56,40 @@ class CallProgressService : Service() {
             .build()
         val playback = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
         val microphone = if (Build.VERSION.SDK_INT >= 30 && call.microphone) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
-        try {
+        val recording = try {
             ServiceCompat.startForeground(this, 6100, notification, playback or microphone)
+            call.microphone
         } catch (_: SecurityException) {
-            // The user can revoke microphone permission while Android starts the service.
-            ServiceCompat.startForeground(this, 6100, notification, playback)
+            // Android can reject a microphone service if the app stops being visible.
+            if (runCatching { ServiceCompat.startForeground(this, 6100, notification, playback) }.isFailure) {
+                stopSelf(startId)
+            }
+            false
+        } catch (_: IllegalStateException) {
+            stopSelf(startId)
+            false
         }
+        call.recording = recording
+        call.onRecordingChanged(recording)
         return START_NOT_STICKY
     }
 
-    private data class ActiveCall(val instance: String, val title: String, val microphone: Boolean, val hangUp: () -> Unit)
+    override fun onDestroy() {
+        active?.takeIf { it.instance == instance }?.let { call ->
+            active = null
+            call.onRecordingChanged(false)
+        }
+        super.onDestroy()
+    }
+
+    private data class ActiveCall(
+        val instance: String,
+        val title: String,
+        val microphone: Boolean,
+        val hangUp: () -> Unit,
+        val onRecordingChanged: (Boolean) -> Unit,
+        var recording: Boolean? = null,
+    )
 
     internal companion object {
         private const val Channel = "ongoing-call"
@@ -70,20 +97,25 @@ class CallProgressService : Service() {
         private const val Instance = "call_instance"
         private var active: ActiveCall? = null
 
-        fun update(context: Context, instance: String, title: String, microphone: Boolean, hangUp: () -> Unit): Boolean {
+        fun update(
+            context: Context,
+            instance: String,
+            title: String,
+            microphone: Boolean,
+            hangUp: () -> Unit,
+            onRecordingChanged: (Boolean) -> Unit,
+        ) {
             val previous = active
-            if (previous?.instance == instance && previous.microphone == microphone) return true
-            active = ActiveCall(instance, title, microphone, hangUp)
+            if (previous?.instance == instance && previous.microphone == microphone &&
+                (previous.recording != false || !microphone)) return
+            active = ActiveCall(instance, title, microphone, hangUp, onRecordingChanged)
             val intent = Intent(context, CallProgressService::class.java).putExtra(Instance, instance)
-            return try {
+            try {
                 context.startService(intent)
-                true
-            } catch (_: IllegalStateException) {
+            } catch (failure: Exception) {
+                if (failure !is IllegalStateException && failure !is SecurityException) throw failure
                 active = previous
-                false
-            } catch (_: SecurityException) {
-                active = previous
-                false
+                onRecordingChanged(previous?.instance == instance && previous.recording == true)
             }
         }
 

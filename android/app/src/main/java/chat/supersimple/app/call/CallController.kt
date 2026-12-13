@@ -4,11 +4,6 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.AudioAttributes
-import android.media.AudioDeviceInfo
-import android.media.AudioFocusRequest
-import android.media.AudioManager
-import android.os.Build
 import androidx.core.content.ContextCompat
 import chat.supersimple.app.data.ChatApi
 import chat.supersimple.app.data.ChatApiException
@@ -51,7 +46,6 @@ class CallRequest(
 
 internal data class CallPerson(val id: Long, val peer: String, val name: String, val recording: Boolean)
 internal data class Stroke(val fromX: Float, val fromY: Float, val toX: Float, val toY: Float)
-internal data class AudioRoute(val id: Int, val label: String)
 internal data class CallView(
     val request: CallRequest? = null,
     val awaitingPermission: Boolean = false,
@@ -65,6 +59,7 @@ internal data class CallView(
     val minimized: Boolean = false,
     val foreground: Boolean = true,
     val self: String? = null,
+    val audioOutput: CallAudioOutput = CallAudioOutput(),
     val people: Map<String, CallPerson> = emptyMap(),
     val strokes: Map<String, List<Stroke>> = emptyMap(),
     val message: String? = null,
@@ -85,6 +80,7 @@ class CallController(context: Context, private val scope: CoroutineScope) {
     private var callInstance: String? = null
     private var permissionRequest: CallRequest? = null
     private var resumeCamera = false
+    private var microphoneWanted = false
     private var backgroundAudio = false
     private val ignored = MutableStateFlow<Map<String, Long>>(emptyMap())
     internal val ignoredIncoming = ignored.asStateFlow()
@@ -123,7 +119,8 @@ class CallController(context: Context, private val scope: CoroutineScope) {
         if (state.value.request !== request || job != null) return
         update { copy(awaitingPermission = false) }
         callInstance = UUID.randomUUID().toString()
-        keepAudio(microphone)
+        microphoneWanted = microphone
+        keepAudio()
         job = scope.launch {
             var room = request.room
             try {
@@ -142,6 +139,7 @@ class CallController(context: Context, private val scope: CoroutineScope) {
                     recordingsAvailable = info.optBoolean("recordings")) }
                 val visible = state.value.foreground
                 resumeCamera = !visible && video && camera
+                route = CallAudio(app, video) { output -> update { copy(audioOutput = output) } }
                 val engine = VideocallsRoom(app, request.api.origin, {
                     val admission = try {
                         request.api.post(request.path + "join", roomBody(roomId))
@@ -154,12 +152,15 @@ class CallController(context: Context, private val scope: CoroutineScope) {
                     admitted = true
                     update { copy(self = admission.optString("participant"), canEnd = admission.optBoolean("can_end")) }
                     JoinCredentials.fromJson(admission)
-                }, microphone && (visible || backgroundAudio), visible && video && camera)
-                route = CallAudio(app, video)
+                }, shouldRecord(), visible && video && camera)
                 update { copy(engine = engine) }
                 engine.start()
                 engine.state.collect { media ->
                     update { copy(media = media) }
+                    if (media.microphoneError != null && microphoneWanted) {
+                        microphoneWanted = false
+                        keepAudio()
+                    }
                     when (media.status) {
                         CallStatus.CONNECTED -> {
                             if (roomEvents == null) roomEvents = scope.launch { watchRoom(request, roomId) }
@@ -178,12 +179,11 @@ class CallController(context: Context, private val scope: CoroutineScope) {
     }
 
     internal fun microphone(enabled: Boolean) {
-        val current = state.value.engine ?: return
-        if (enabled) keepAudio(true)
-        current.setMicrophone(enabled)
-        if (current.state.value.microphone == enabled) {
-            preferences.edit().putBoolean("microphone", enabled).apply()
-        }
+        if (state.value.engine == null) return
+        microphoneWanted = enabled
+        preferences.edit().putBoolean("microphone", enabled).apply()
+        keepAudio()
+        applyMicrophone()
     }
 
     internal fun camera(enabled: Boolean) {
@@ -196,21 +196,45 @@ class CallController(context: Context, private val scope: CoroutineScope) {
 
     internal fun shareScreen(permission: Intent) = state.value.engine?.shareScreen(permission)
     internal fun switchCamera() = state.value.engine?.switchCamera()
-    internal fun routes(): List<AudioRoute> = route?.routes().orEmpty()
-    internal fun selectRoute(id: Int) = route?.select(id)
+    internal fun selectRoute(id: Int): Boolean {
+        val selected = route?.select(id) == true
+        update { copy(message = if (selected) null else "That audio device is unavailable. Choose another output.") }
+        return selected
+    }
 
-    private fun keepAudio(microphone: Boolean) {
+    private fun keepAudio() {
         val current = state.value
         val instance = callInstance ?: return
-        if (!current.foreground) return
-        val canRecord = microphone && ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-        backgroundAudio = CallProgressService.update(app, instance, current.request?.title ?: "Super Simple Chat", canRecord, ::leave)
+        if (!current.foreground || current.media.status == CallStatus.FAILED) return
+        CallProgressService.update(app, instance, current.request?.title ?: "Super Simple Chat",
+            microphoneWanted && hasRecordPermission(), ::leave) { recording ->
+            if (callInstance == instance) {
+                backgroundAudio = recording
+                route?.requestFocus()
+                applyMicrophone()
+            }
+        }
+    }
+
+    private fun hasRecordPermission() = ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) ==
+        PackageManager.PERMISSION_GRANTED
+
+    private fun shouldRecord() = microphoneWanted && (state.value.foreground || backgroundAudio) && hasRecordPermission()
+
+    private fun applyMicrophone() {
+        val engine = state.value.engine ?: return
+        val enabled = shouldRecord()
+        if (engine.state.value.microphone != enabled) engine.setMicrophone(enabled)
     }
 
     internal fun foreground(visible: Boolean) {
         if (state.value.foreground == visible) return
         update { copy(foreground = visible) }
+        if (visible) {
+            keepAudio()
+            route?.requestFocus()
+        }
+        applyMicrophone()
         val current = state.value.engine ?: return
         if (visible) {
             if (resumeCamera && ContextCompat.checkSelfPermission(app, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
@@ -221,7 +245,6 @@ class CallController(context: Context, private val scope: CoroutineScope) {
             current.setVisibleTiles(emptyList(), hidden = true)
             resumeCamera = current.state.value.localCamera != null
             if (resumeCamera) current.setCamera(false)
-            if (!backgroundAudio) current.setMicrophone(false)
         }
     }
 
@@ -399,6 +422,7 @@ class CallController(context: Context, private val scope: CoroutineScope) {
         admitted = false
         permissionRequest = null
         resumeCamera = false
+        microphoneWanted = false
         backgroundAudio = false
         CallProgressService.stop(app, callInstance)
         callInstance = null
@@ -425,55 +449,3 @@ internal fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyLis
     (0 until length()).mapNotNull(::optJSONObject)
 
 private fun roomBody(room: String) = JSONObject().put("room", room)
-
-private class CallAudio(context: Context, video: Boolean) : AutoCloseable {
-    private val manager = checkNotNull(context.getSystemService(AudioManager::class.java))
-    private val previousMode = manager.mode
-    @Suppress("DEPRECATION")
-    private val previousSpeaker = manager.isSpeakerphoneOn
-    private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-        .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-        .setOnAudioFocusChangeListener { }
-        .build()
-
-    init {
-        manager.requestAudioFocus(focus)
-        manager.mode = AudioManager.MODE_IN_COMMUNICATION
-        val speaker = if (Build.VERSION.SDK_INT >= 31) manager.availableCommunicationDevices
-            .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }?.id else Speaker
-        if (video && speaker != null && routes().size <= 2) select(speaker)
-    }
-
-    fun routes(): List<AudioRoute> = if (Build.VERSION.SDK_INT >= 31) manager.availableCommunicationDevices.map { device ->
-        val label = when (device.type) {
-            AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "Phone"
-            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Speaker"
-            else -> device.productName.toString()
-        }
-        AudioRoute(device.id, label)
-    } else listOf(AudioRoute(Phone, "Phone"), AudioRoute(Speaker, "Speaker"))
-
-    @Suppress("DEPRECATION")
-    fun select(id: Int): Boolean = if (Build.VERSION.SDK_INT >= 31) {
-        manager.availableCommunicationDevices.firstOrNull { it.id == id }?.let {
-            runCatching { manager.setCommunicationDevice(it) }.getOrDefault(false)
-        } ?: false
-    } else {
-        manager.isSpeakerphoneOn = id == Speaker
-        true
-    }
-
-    @Suppress("DEPRECATION")
-    override fun close() {
-        if (Build.VERSION.SDK_INT >= 31) manager.clearCommunicationDevice()
-        else manager.isSpeakerphoneOn = previousSpeaker
-        if (manager.mode == AudioManager.MODE_IN_COMMUNICATION) manager.mode = previousMode
-        manager.abandonAudioFocusRequest(focus)
-    }
-
-    private companion object {
-        const val Phone = -1
-        const val Speaker = -2
-    }
-}
