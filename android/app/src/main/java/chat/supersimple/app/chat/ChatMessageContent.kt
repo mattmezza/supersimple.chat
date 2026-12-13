@@ -58,22 +58,30 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.text.HtmlCompat
 import coil3.compose.AsyncImage
 
 @Composable
-internal fun ChatMessageBody(message: ChatMessage, openProfile: (Long) -> Unit) {
+internal fun ChatMessageBody(message: ChatMessage, size: String, openProfile: (Long) -> Unit) {
     val color = MaterialTheme.colorScheme.primary
     val background = MaterialTheme.colorScheme.surfaceContainerHigh
+    val standard = MaterialTheme.typography.bodyLarge
+    val style = when (size) {
+        "small" -> standard.copy(fontSize = 14.sp, lineHeight = 20.sp)
+        "large" -> standard.copy(fontSize = 18.sp, lineHeight = 26.sp)
+        "extra-large" -> standard.copy(fontSize = 20.sp, lineHeight = 28.sp)
+        else -> standard
+    }
     val uriHandler = LocalUriHandler.current
     val profile = rememberUpdatedState(openProfile)
     if (message.bodyHtml.isBlank()) {
         if (message.body.isNotBlank()) {
             Text(
                 MentionPayload.replace(message.body) { "@${it.groupValues[1]}" },
-                style = MaterialTheme.typography.bodyLarge,
+                style = style,
             )
         }
         return
@@ -146,7 +154,7 @@ internal fun ChatMessageBody(message: ChatMessage, openProfile: (Long) -> Unit) 
             }
         }
     }
-    if (content.isNotEmpty()) Text(content, style = MaterialTheme.typography.bodyLarge)
+    if (content.isNotEmpty()) Text(content, style = style)
 }
 
 internal fun webLink(value: String): Boolean {
@@ -224,6 +232,7 @@ internal fun ChatLinkCard(link: ChatLinkPreview) {
 @Composable
 internal fun ChatAttachmentCard(
     attachment: ChatAttachment,
+    showImagePreview: Boolean,
     onPreview: () -> Unit,
     onDownload: () -> Unit,
 ) {
@@ -235,7 +244,7 @@ internal fun ChatAttachmentCard(
     Column(
         modifier = Modifier.fillMaxWidth().clip(shape).background(colors.surfaceContainerLow),
     ) {
-        if (image) {
+        if (image && showImagePreview) {
             AsyncImage(
                 model = attachment.thumbnailUrl.ifBlank { attachment.url },
                 contentDescription = "Preview ${attachment.name}",

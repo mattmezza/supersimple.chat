@@ -163,6 +163,19 @@ data class ChatScheduledMessage(
     val threadId: Long = 0,
 )
 
+data class ChatPresentation(
+    val showAvatars: Boolean = true,
+    val hideAvatarsOnMobile: Boolean = false,
+    val compact: Boolean = false,
+    val compactMobileOnly: Boolean = false,
+    val imagePreviews: Boolean = true,
+    val linkPreviews: Boolean = true,
+    val unreadOnly: Boolean = false,
+    val messageSize: String = "standard",
+    val relativeTimestamps: Boolean = false,
+    val clock: String = "locale",
+)
+
 data class ChatUiState(
     val destination: ChatDestination = ChatDestination.Home,
     val workspace: ChatWorkspace? = null,
@@ -189,6 +202,7 @@ data class ChatUiState(
     val autoRead: Boolean = true,
     val canMarkUnread: Boolean = false,
     val uploadLimit: Long = 0,
+    val presentation: ChatPresentation = ChatPresentation(),
 )
 
 enum class ChatMessageOperation { Save, RemoveSaved, Pin, Unpin, Follow, Unfollow, Lock, Unlock, Delete, MarkUnread }

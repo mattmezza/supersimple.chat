@@ -74,7 +74,8 @@ internal fun ChatHome(state: ChatUiState, onAction: (ChatAction) -> Unit) {
     var collapsed by rememberSaveable { mutableStateOf(longArrayOf()) }
     val work = state.workspace
     val colors = MaterialTheme.colorScheme
-    val list = state.conversations.filter { !it.archived }
+    val unreadOnly = state.presentation.unreadOnly
+    val list = state.conversations.filter { !it.archived && (!unreadOnly || it.unread > 0) }
     val customSectionIds = state.sections.mapTo(mutableSetOf()) { it.id }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -145,7 +146,7 @@ internal fun ChatHome(state: ChatUiState, onAction: (ChatAction) -> Unit) {
                                 text = { Text(panel.label) },
                                 onClick = {
                                     profileMenu = false
-                                    onAction(ChatAction.OpenPanel(panel, if (panel == ChatPanel.Profile) state.me.id else 0))
+                                    onAction(ChatAction.OpenPanel(panel))
                                 },
                             )
                         }
@@ -244,9 +245,15 @@ internal fun ChatHome(state: ChatUiState, onAction: (ChatAction) -> Unit) {
                     }
                     if (list.isEmpty() || directOnly && list.none { it.kind == ChatKind.Direct }) {
                         item("empty") {
+                            val title = when {
+                                unreadOnly && directOnly -> "No unread direct messages"
+                                unreadOnly -> "No unread conversations"
+                                directOnly -> "No direct messages yet"
+                                else -> "No conversations yet"
+                            }
                             ChatEmpty(
                                 if (directOnly) Icons.Outlined.ChatBubbleOutline else Icons.Outlined.Group,
-                                if (directOnly) "No direct messages yet" else "No conversations yet",
+                                title,
                                 if (directOnly) "Start a message to a teammate." else "Join a channel or start a direct message.",
                                 if (directOnly) "New message" else "Browse channels",
                                 work?.let { { onAction(ChatAction.OpenPanel(if (directOnly) ChatPanel.NewMessage else ChatPanel.Channels)) } },

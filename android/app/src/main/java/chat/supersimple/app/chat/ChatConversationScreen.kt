@@ -45,6 +45,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -80,6 +81,15 @@ internal fun ChatConversationScreen(state: ChatUiState, scope: ChatScope, focus:
     val scroll = rememberLazyListState()
     val coroutine = rememberCoroutineScope()
     val action by rememberUpdatedState(onAction)
+    val nowMillis by produceState(0L, state.presentation.relativeTimestamps) {
+        value = 0L
+        if (state.presentation.relativeTimestamps) {
+            while (true) {
+                value = System.currentTimeMillis()
+                delay(60_000)
+            }
+        }
+    }
     var callMenu by remember { mutableStateOf(false) }
     var toolsMenu by remember { mutableStateOf(false) }
     var highlighted by remember { mutableLongStateOf(0) }
@@ -298,7 +308,7 @@ internal fun ChatConversationScreen(state: ChatUiState, scope: ChatScope, focus:
                                 Column(Modifier.fillMaxWidth()) {
                                     ChatMessageRow(
                                         entry.message, conversation, scope, state, highlighted == entry.message.id,
-                                        entry.parent, onAction,
+                                        entry.parent, nowMillis, onAction,
                                         onEdit = { if (!draft.sending) draft.edit(it) },
                                         onQuote = { if (!draft.sending) draft.quote(it) },
                                     )
@@ -394,7 +404,7 @@ internal fun ChatConversationScreen(state: ChatUiState, scope: ChatScope, focus:
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     Text("Only visible to you", style = MaterialTheme.typography.labelLarge)
-                    ChatMessageBody(ChatMessage(0, ChatPerson(0, ""), state.commandReply)) {}
+                    ChatMessageBody(ChatMessage(0, ChatPerson(0, ""), state.commandReply), state.presentation.messageSize) {}
                 }
                 ChatIconButton(Icons.Outlined.Close, "Dismiss command reply", { onAction(ChatAction.DismissCommandReply) })
             }

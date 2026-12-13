@@ -6,6 +6,7 @@ import chat.supersimple.app.chat.ChatKind
 import chat.supersimple.app.chat.ChatLinkPreview
 import chat.supersimple.app.chat.ChatMessage
 import chat.supersimple.app.chat.ChatPerson
+import chat.supersimple.app.chat.ChatPresentation
 import chat.supersimple.app.chat.ChatQuote
 import chat.supersimple.app.chat.ChatReaction
 import chat.supersimple.app.chat.ChatScheduledMessage
@@ -36,6 +37,19 @@ internal fun JSONObject.flag(key: String, fallback: Boolean = false): Boolean = 
     is String -> value == "true" || (value.toLongOrNull() ?: 0) != 0L
     else -> fallback
 }
+
+internal fun JSONObject.chatPresentation(): ChatPresentation = ChatPresentation(
+    showAvatars = flag("show_message_avatars", true),
+    hideAvatarsOnMobile = flag("hide_message_avatars_on_mobile"),
+    compact = flag("compact"),
+    compactMobileOnly = flag("compact_mobile_only"),
+    imagePreviews = flag("previews", true),
+    linkPreviews = flag("link_previews", true),
+    unreadOnly = flag("unread_only"),
+    messageSize = text("message_size", "standard"),
+    relativeTimestamps = text("message_time") == "relative",
+    clock = text("clock", "locale"),
+)
 
 internal fun ChatApi.person(row: JSONObject, workspace: Long, id: Long = row.optLong("id")): ChatPerson {
     val avatar = row.optLong("avatar_user", id)

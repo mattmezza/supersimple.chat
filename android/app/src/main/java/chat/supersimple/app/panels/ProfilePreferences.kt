@@ -219,6 +219,7 @@ internal fun PreferencesManagement(
             "messages" -> {
                 flag("show_display", false); flag("compact", false); flag("previews", true)
                 flag("show_message_avatars", true); flag("link_previews", true)
+                flag("hide_message_avatars_on_mobile", false); flag("compact_mobile_only", false)
                 text("message_size", "standard"); text("message_time", "clock")
             }
             "reading" -> flag("mark_read", true)
@@ -260,9 +261,11 @@ internal fun PreferencesManagement(
             "messages" -> {
                 toggle("show_display", "Prefer display names", false)
                 toggle("show_message_avatars", "Show message avatars", true)
+                if (boolean("show_message_avatars", true)) toggle("hide_message_avatars_on_mobile", "Hide avatars on phones", false)
                 toggle("previews", "Show image previews", true)
                 toggle("link_previews", "Show link previews", true)
                 toggle("compact", "Use compact message spacing", false)
+                if (boolean("compact", false)) toggle("compact_mobile_only", "Use compact spacing only on phones", false)
                 choice("message_size", "Message text size", "standard", listOf("small" to "Small", "standard" to "Standard",
                     "large" to "Large", "extra-large" to "Extra large"))
                 choice("message_time", "Timestamps", "clock", listOf("clock" to "Clock time", "relative" to "Relative time"))

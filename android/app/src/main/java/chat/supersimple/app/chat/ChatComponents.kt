@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import java.text.DateFormat
+import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
@@ -231,8 +232,17 @@ private fun initials(name: String): String = name.trim().split(Regex("\\s+")).ta
     .joinToString("") { String(Character.toChars(it)) }
     .uppercase(Locale.getDefault()).ifBlank { "·" }
 
-internal fun chatTime(seconds: Long): String =
-    DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(seconds * 1000))
+internal fun chatTime(seconds: Long, clock: String = "locale"): String {
+    val format = when (clock) {
+        "12", "24" -> {
+            val locale = Locale.getDefault()
+            val skeleton = if (clock == "12") "hm" else "Hm"
+            SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(locale, skeleton), locale)
+        }
+        else -> DateFormat.getTimeInstance(DateFormat.SHORT)
+    }
+    return format.format(Date(seconds * 1000))
+}
 
 internal fun chatDate(seconds: Long): String =
     DateFormat.getDateInstance(DateFormat.LONG).format(Date(seconds * 1000))

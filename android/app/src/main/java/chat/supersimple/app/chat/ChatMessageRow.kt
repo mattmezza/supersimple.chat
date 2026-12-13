@@ -3,6 +3,7 @@ package chat.supersimple.app.chat
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -52,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -67,12 +69,19 @@ internal fun ChatMessageRow(
     state: ChatUiState,
     highlighted: Boolean,
     threadParent: Boolean,
+    nowMillis: Long,
     onAction: (ChatAction) -> Unit,
     onEdit: (ChatMessage) -> Unit,
     onQuote: (ChatMessage) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
+    val presentation = state.presentation
+    val mobile = LocalConfiguration.current.screenWidthDp < 620
+    val showAvatar = presentation.showAvatars && (!mobile || !presentation.hideAvatarsOnMobile)
+    val compact = presentation.compact && (mobile || !presentation.compactMobileOnly)
+    val avatarSize = if (compact) 30.dp else 36.dp
+    val verticalPadding = if (compact) 4.dp else 9.dp
     var menu by remember(message.id) { mutableStateOf(false) }
     var emojiPicker by remember(message.id) { mutableStateOf(false) }
     var deleteConfirm by remember(message.id) { mutableStateOf(false) }
@@ -118,7 +127,7 @@ internal fun ChatMessageRow(
                 onLongClickLabel = "Message actions",
                 onLongClick = { menu = true },
             )
-            .padding(start = 14.dp, end = 6.dp, top = 9.dp, bottom = 9.dp),
+            .padding(start = 14.dp, end = 6.dp, top = verticalPadding, bottom = verticalPadding),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (system || message.deleted) {
@@ -135,9 +144,9 @@ internal fun ChatMessageRow(
             ) {
                 Icon(icon, null, Modifier.size(20.dp), colors.onSurfaceVariant)
             }
-        } else {
+        } else if (showAvatar) {
             Box(
-                Modifier.size(36.dp).clip(RoundedCornerShape(9.dp))
+                Modifier.size(avatarSize).clip(RoundedCornerShape(9.dp))
                     .clickable(
                         enabled = canOpenProfile,
                         role = Role.Button,
@@ -145,10 +154,10 @@ internal fun ChatMessageRow(
                         onClick = profile,
                     ),
             ) {
-                ChatAvatar(message.author)
+                ChatAvatar(message.author, avatarSize)
             }
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 6.dp)) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                 verticalArrangement = Arrangement.spacedBy(1.dp),
@@ -158,11 +167,22 @@ internal fun ChatMessageRow(
                     text = name,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.align(Alignment.CenterVertically),
+                    modifier = Modifier.align(Alignment.CenterVertically).then(
+                        if (!showAvatar && canOpenProfile) Modifier.clickable(
+                            role = Role.Button, onClickLabel = "View profile for $name", onClick = profile,
+                        ) else Modifier,
+                    ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (message.created > 0) MessageMeta(chatTime(message.created), Modifier.align(Alignment.CenterVertically))
+                if (message.created > 0) {
+                    val timestamp = remember(message.created, nowMillis, presentation.clock) {
+                        if (nowMillis == 0L) chatTime(message.created, presentation.clock)
+                        else DateUtils.getRelativeTimeSpanString(message.created * 1000, nowMillis,
+                            DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()
+                    }
+                    MessageMeta(timestamp, Modifier.align(Alignment.CenterVertically))
+                }
                 if (message.bot) MessageMeta("Bot", Modifier.align(Alignment.CenterVertically))
                 if (message.imported) MessageMeta("Imported", Modifier.align(Alignment.CenterVertically))
                 if (message.edited) MessageMeta("(edited)", Modifier.align(Alignment.CenterVertically))
@@ -205,14 +225,15 @@ internal fun ChatMessageRow(
                             Text(quote.body, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                         }
                     }
-                    ChatMessageBody(message) { onAction(ChatAction.OpenProfile(it)) }
+                    ChatMessageBody(message, presentation.messageSize) { onAction(ChatAction.OpenProfile(it)) }
                 }
             }
             if (!message.deleted) {
-                message.links.forEach { ChatLinkCard(it) }
+                if (presentation.linkPreviews) message.links.forEach { ChatLinkCard(it) }
                 message.attachments.forEach { attachment ->
                     ChatAttachmentCard(
                         attachment,
+                        showImagePreview = presentation.imagePreviews,
                         onPreview = {
                             when {
                                 attachment.mimeType.startsWith("image/") -> imagePreview = attachment
