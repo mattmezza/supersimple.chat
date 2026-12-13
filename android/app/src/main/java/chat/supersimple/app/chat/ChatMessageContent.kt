@@ -1,0 +1,285 @@
+package chat.supersimple.app.chat
+
+import android.graphics.Typeface
+import android.net.Uri
+import android.text.Spanned
+import android.text.style.BulletSpan
+import android.text.style.QuoteSpan
+import android.text.style.StrikethroughSpan
+import android.text.style.StyleSpan
+import android.text.style.TypefaceSpan
+import android.text.style.URLSpan
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AudioFile
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.text.HtmlCompat
+import coil3.compose.AsyncImage
+
+@Composable
+internal fun ChatMessageBody(message: ChatMessage, openProfile: (Long) -> Unit) {
+    val color = MaterialTheme.colorScheme.primary
+    val background = MaterialTheme.colorScheme.surfaceContainerHigh
+    val uriHandler = LocalUriHandler.current
+    val profile = rememberUpdatedState(openProfile)
+    if (message.bodyHtml.isBlank()) {
+        if (message.body.isNotBlank()) {
+            Text(
+                MentionPayload.replace(message.body) { "@${it.groupValues[1]}" },
+                style = MaterialTheme.typography.bodyLarge,
+            )
+        }
+        return
+    }
+    val content = remember(message.bodyHtml, color, background, uriHandler) {
+        val html = HtmlMention.replace(message.bodyHtml) { "<a href=\"chat-user:${it.groupValues[1]}\">${it.groupValues[2]}</a>" }
+        val readableHtml = HtmlCodeBlock.replace(html) { match ->
+            val preservesWhitespace = match.groupValues[1].replace(" ", "&nbsp;")
+                .replace("\t", "&nbsp;&nbsp;&nbsp;&nbsp;").replace("\n", "<br>")
+            "<br><tt>$preservesWhitespace</tt><br>"
+        }.replace("<code>", "<tt>").replace("</code>", "</tt>")
+        val htmlText = HtmlCompat.fromHtml(readableHtml, HtmlCompat.FROM_HTML_MODE_COMPACT)
+        val trimmed = htmlText.toString().trimEnd()
+        val bullets = htmlText.getSpans(0, htmlText.length, BulletSpan::class.java)
+            .mapTo(mutableSetOf()) { htmlText.getSpanStart(it) }
+        val quoteStarts = htmlText.getSpans(0, htmlText.length, QuoteSpan::class.java)
+            .mapTo(mutableSetOf()) { htmlText.getSpanStart(it) }
+
+        buildAnnotatedString {
+            val indices = IntArray(trimmed.length + 1)
+            trimmed.forEachIndexed { index, char ->
+                if (index in quoteStarts) append("│ ")
+                if (index in bullets) append("• ")
+                indices[index] = length
+                append(char)
+            }
+            indices[trimmed.length] = length
+            htmlText.getSpans(0, trimmed.length, Any::class.java).forEach { span ->
+                val start = indices[htmlText.getSpanStart(span).coerceIn(0, trimmed.length)]
+                val end = indices[htmlText.getSpanEnd(span).coerceIn(0, trimmed.length)]
+                if (start >= end) return@forEach
+                when (span) {
+                    is StyleSpan -> addStyle(
+                        SpanStyle(
+                            fontWeight = if (span.style and Typeface.BOLD != 0) FontWeight.Bold else null,
+                            fontStyle = if (span.style and Typeface.ITALIC != 0) FontStyle.Italic else null,
+                        ),
+                        start,
+                        end,
+                    )
+                    is StrikethroughSpan -> addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough), start, end)
+                    is TypefaceSpan -> addStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = background), start, end)
+                    is URLSpan -> {
+                        val url = span.url
+                        val userId = url.takeIf { it.startsWith("chat-user:") }?.substringAfter(':')?.toLongOrNull()
+                        when {
+                            userId != null -> addLink(
+                                LinkAnnotation.Clickable(
+                                    tag = url,
+                                    styles = TextLinkStyles(style = SpanStyle(color = color, background = background)),
+                                    linkInteractionListener = { profile.value(userId) },
+                                ),
+                                start,
+                                end,
+                            )
+                            webLink(url) -> addLink(
+                                LinkAnnotation.Url(
+                                    url = url,
+                                    styles = TextLinkStyles(style = SpanStyle(color = color, textDecoration = TextDecoration.Underline)),
+                                    linkInteractionListener = { runCatching { uriHandler.openUri(url) } },
+                                ),
+                                start,
+                                end,
+                            )
+                        }
+                    }
+                    is QuoteSpan -> addStyle(SpanStyle(fontStyle = FontStyle.Italic), start, end)
+                }
+            }
+        }
+    }
+    if (content.isNotEmpty()) Text(content, style = MaterialTheme.typography.bodyLarge)
+}
+
+internal fun webLink(value: String): Boolean {
+    val uri = Uri.parse(value)
+    return (uri.scheme.equals("https", ignoreCase = true) || uri.scheme.equals("http", ignoreCase = true)) &&
+        !uri.host.isNullOrBlank()
+}
+
+internal val MentionPayload = Regex("""@\[(.*?)]\((?:user|group):\d+\)""")
+private val HtmlMention = Regex("""<button[^>]*\bdata-user="(\d+)"[^>]*>(.*?)</button>""", RegexOption.DOT_MATCHES_ALL)
+private val HtmlCodeBlock = Regex("""<pre>\s*<code(?:\s[^>]*)?>(.*?)</code>\s*</pre>""", RegexOption.DOT_MATCHES_ALL)
+
+@Composable
+internal fun ChatLinkCard(link: ChatLinkPreview) {
+    if (!webLink(link.url)) return
+    val colors = MaterialTheme.colorScheme
+    val uriHandler = LocalUriHandler.current
+    Row(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+            .background(colors.surfaceContainerLow)
+            .clickable { runCatching { uriHandler.openUri(link.url) } }
+            .padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
+    ) {
+        if (link.iconUrl.isNotBlank()) {
+            AsyncImage(link.iconUrl, null, modifier = Modifier.size(22.dp))
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (link.host.isNotBlank()) {
+                Text(link.host, color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+            }
+            Text(
+                link.title.ifBlank { link.url },
+                color = colors.primary,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (link.description.isNotBlank()) {
+                Text(link.description, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ChatAttachmentCard(
+    attachment: ChatAttachment,
+    onPreview: () -> Unit,
+    onDownload: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(10.dp)
+    val image = attachment.mimeType.startsWith("image/")
+    val audio = attachment.mimeType.startsWith("audio/")
+    val video = attachment.mimeType.startsWith("video/")
+    Column(
+        modifier = Modifier.fillMaxWidth().clip(shape).background(colors.surfaceContainerLow),
+    ) {
+        if (image) {
+            AsyncImage(
+                model = attachment.thumbnailUrl.ifBlank { attachment.url },
+                contentDescription = "Preview ${attachment.name}",
+                modifier = Modifier.fillMaxWidth().heightIn(min = 84.dp, max = 230.dp)
+                    .background(colors.surfaceContainer).clickable(onClick = onPreview),
+                contentScale = ContentScale.Fit,
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Row(
+                Modifier.weight(1f).clickable(onClick = onPreview).padding(11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+                val icon = when {
+                    audio -> Icons.Outlined.AudioFile
+                    video -> Icons.Outlined.Movie
+                    else -> Icons.Outlined.InsertDriveFile
+                }
+                Icon(icon, null, Modifier.size(22.dp), colors.primary)
+                Column {
+                    Text(attachment.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (attachment.sizeBytes > 0) {
+                        Text(
+                            android.text.format.Formatter.formatShortFileSize(androidx.compose.ui.platform.LocalContext.current, attachment.sizeBytes),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            ChatIconButton(Icons.Outlined.Download, "Download ${attachment.name}", onDownload)
+        }
+    }
+}
+
+@Composable
+internal fun ChatImagePreview(attachment: ChatAttachment, dismiss: () -> Unit, download: () -> Unit) {
+    var scale by remember(attachment.url) { mutableFloatStateOf(1f) }
+    var offset by remember(attachment.url) { mutableStateOf(Offset.Zero) }
+    val transform = rememberTransformableState { zoom, pan, _ ->
+        scale = (scale * zoom).coerceIn(1f, 5f)
+        offset = if (scale > 1f) (offset + pan).let {
+            Offset(it.x.coerceIn(-1200f, 1200f), it.y.coerceIn(-1200f, 1200f))
+        } else Offset.Zero
+    }
+    Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = ChatNavy, contentColor = Color.White) {
+            Column {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ChatIconButton(Icons.Outlined.Close, "Close preview", dismiss)
+                    Text(
+                        attachment.name,
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    ChatIconButton(Icons.Outlined.Download, "Download ${attachment.name}", download)
+                }
+                Box(Modifier.fillMaxWidth().weight(1f).transformable(transform)) {
+                    AsyncImage(
+                        attachment.url,
+                        attachment.name,
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = offset.x
+                            translationY = offset.y
+                        },
+                        contentScale = ContentScale.Fit,
+                    )
+                }
+            }
+        }
+    }
+}
