@@ -1,0 +1,236 @@
+package chat.supersimple.app.panels
+
+import android.content.Context
+import android.net.Uri
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.unit.dp
+import chat.supersimple.app.data.ChatApi
+import chat.supersimple.app.data.objects as wireObjects
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+@Composable
+fun ManagementPanel(
+    panel: String,
+    workspace: Long,
+    workspaceName: String,
+    api: ChatApi,
+    onBack: () -> Unit,
+    onOpenConversation: (Long) -> Unit,
+    onOpenMessage: (Long, Long) -> Unit,
+    onSignOut: () -> Unit,
+    onChangeServer: () -> Unit,
+    id: Long = 0,
+    onOpenThread: (Long, Long, Long) -> Unit = { _, _, _ -> },
+    notificationsEnabled: Boolean = false,
+    onNotificationsChange: (Boolean) -> Unit = {},
+) {
+    if (panel == "SignOut") {
+        ManageConfirmation("Sign out?", "Sign out of ${api.origin} on this device.", "Sign out", onBack, onSignOut)
+        return
+    }
+    val scope = rememberCoroutineScope()
+    var revision by remember(api, workspace, panel, id) { mutableIntStateOf(0) }
+    val actions = remember(api, workspace, panel, id) { ManageActions(scope) { revision++ } }
+    val context = LocalContext.current
+    val base = if (workspace > 0) "/w/$workspace" else ""
+    var data by remember(api, workspace, panel, id) { mutableStateOf<JSONObject?>(null) }
+    var loadError by remember(api, workspace, panel, id) { mutableStateOf<String?>(null) }
+    val path = when (panel) {
+        "Profile" -> if (id > 0) "$base/profiles/$id?data=1" else "$base/preferences/profile?data=1"
+        "Status" -> "$base/preferences/status?data=1"
+        "Preferences" -> "$base/preferences/appearance?data=1"
+        "WorkspaceSettings" -> "$base/insights/settings?data=1&tab=general"
+        "ChannelDetails" -> "$base/c/$id/details/details?data=1"
+        else -> null
+    }
+    LaunchedEffect(api, path, revision) {
+        if (path == null) return@LaunchedEffect
+        loadError = null
+        try {
+            data = api.get(path)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            loadError = error.message ?: "This page could not be loaded."
+        }
+    }
+    val title = when (panel) {
+        "WorkspaceSettings" -> "Workspace settings"
+        "ChannelDetails" -> "Conversation details"
+        else -> panel
+    }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 5.dp, horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
+            Text(title, style = MaterialTheme.typography.titleLarge)
+        }
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            actions.notice?.let { Text(it, color = if (actions.failed) MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.primary) }
+            loadError?.let {
+                Text(it, color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = { revision++ }) { Text("Retry") }
+            }
+            val content = data
+            if (path != null && content == null) {
+                if (loadError == null) CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
+                return@Column
+            }
+            key(panel, id) {
+                when (panel) {
+                    "Profile" -> ProfileManagement(requireNotNull(content), id, base, api, actions, onOpenConversation)
+                    "Status" -> StatusManagement(requireNotNull(content).optJSONObject("account") ?: JSONObject(), base, api, actions)
+                    "Preferences" -> PreferencesManagement(requireNotNull(content), base, api, actions, notificationsEnabled,
+                        onNotificationsChange, onChangeServer)
+                    "WorkspaceSettings" -> WorkspaceManagement(requireNotNull(content), workspaceName, base, api, actions)
+                    "ChannelDetails" -> ChannelManagement(requireNotNull(content), id, base, api, actions, onOpenConversation,
+                        onOpenMessage, onOpenThread, onBack)
+                    "Help" -> {
+                        ManageCard("Super Simple Chat") {
+                            Text("Use the app to read and send messages, join calls, and get notifications from your workspace.")
+                            TextButton(onClick = { actions.browse(context, api.url("/")) }) { Text("Open web app") }
+                            TextButton(onClick = onChangeServer) { Text("Change server") }
+                        }
+                        ManageCard("Notifications") {
+                            ManageSwitch("Android notifications", notificationsEnabled, onNotificationsChange)
+                            Text("Android can manage sound and delivery in the system settings for this app.",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal class ManageActions(private val scope: CoroutineScope, private val reload: () -> Unit) {
+    var busy by mutableStateOf(false)
+        private set
+    var notice by mutableStateOf<String?>(null)
+        private set
+    var failed by mutableStateOf(false)
+        private set
+
+    fun run(message: String? = "Saved", refresh: Boolean = true, operation: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        notice = null
+        failed = false
+        scope.launch {
+            try {
+                operation()
+                notice = message
+                if (refresh) reload()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                failed = true
+                notice = error.message ?: "Could not complete this action."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun browse(context: Context, url: String) {
+        runCatching { CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(url)) }
+            .onFailure { failed = true; notice = "Install a browser to open this page." }
+    }
+}
+
+@Composable
+internal fun ManageCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            content()
+        }
+    }
+}
+
+@Composable
+internal fun ManageField(label: String, value: String, update: (String) -> Unit, max: Int = 120,
+    multiline: Boolean = false, keyboard: KeyboardType = KeyboardType.Text) {
+    OutlinedTextField(value, { update(it.take(max)) }, modifier = Modifier.fillMaxWidth(),
+        label = { Text(label) }, singleLine = !multiline, minLines = if (multiline) 3 else 1,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboard))
+}
+
+@Composable
+internal fun ManageSwitch(label: String, value: Boolean, update: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f).padding(end = 12.dp))
+        Switch(value, update)
+    }
+}
+
+@Composable
+internal fun ManageChoice(label: String, value: String, options: List<Pair<String, String>>, select: (String) -> Unit) {
+    var opened by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f).padding(end = 8.dp))
+        Box {
+            TextButton(onClick = { opened = true }) { Text(options.firstOrNull { it.first == value }?.second ?: value) }
+            DropdownMenu(expanded = opened, onDismissRequest = { opened = false }) {
+                options.forEach { (key, text) ->
+                    DropdownMenuItem(text = { Text(text) }, onClick = { opened = false; select(key) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ManageConfirmation(title: String, detail: String, button: String, dismiss: () -> Unit, confirm: () -> Unit) {
+    AlertDialog(onDismissRequest = dismiss, title = { Text(title) }, text = { Text(detail) },
+        dismissButton = { TextButton(dismiss) { Text("Cancel") } },
+        confirmButton = { Button(confirm) { Text(button) } })
+}
+
+internal fun JSONObject.values(key: String): List<JSONObject> = optJSONArray(key).wireObjects()
+internal val palettes = listOf("harbor", "violet", "ocean", "rose", "forest", "plum", "teal", "amber", "slate")
+    .map { it to it.replaceFirstChar(Char::uppercase) }
