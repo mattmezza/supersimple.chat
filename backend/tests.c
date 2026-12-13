@@ -285,9 +285,27 @@ int main(void)
     assert(bare_test_request(&app, &input, &out) == BARE_OK && out.code == 200 &&
            contains(out.body, "csrf-token"));
     bare_test_response_destroy(&out);
-    input.target = "/w/1/state";
+    input.target = "/w/1/state?presence=0";
     assert(bare_test_request(&app, &input, &out) == BARE_OK && out.code == 200 &&
            contains(out.body, "design-team"));
+    Json *workspace = read_json(out.body);
+    Id viewer = val(item(workspace,"me"),"id");
+    json_object_put(workspace);
+    bare_test_response_destroy(&out);
+    sqlite3 *presence_db = chat_db(&state);
+    assert(presence_db && viewer && run_sql(presence_db,
+        "UPDATE members SET seen=0 WHERE workspace_id=1 AND user_id=?","i",viewer));
+    assert(bare_test_request(&app, &input, &out) == BARE_OK && out.code == 200);
+    workspace = read_json(out.body);
+    assert(val(item(workspace,"me"),"seen") == 0);
+    json_object_put(workspace);
+    bare_test_response_destroy(&out);
+    input.target = "/w/1/state";
+    assert(bare_test_request(&app, &input, &out) == BARE_OK && out.code == 200);
+    workspace = read_json(out.body);
+    assert(val(item(workspace,"me"),"seen") >= (Id)time(NULL) - 60);
+    json_object_put(workspace);
+    chat_close(presence_db);
     bare_test_response_destroy(&out);
     input.target = "/w/1/c/1/messages/send";
     input.method = BARE_POST;

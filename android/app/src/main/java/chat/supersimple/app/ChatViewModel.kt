@@ -81,6 +81,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
     private var sending: Job? = null
     private var activeLive: LiveUpdates? = null
     private var foreground = false
+    private var lastPresenceRefresh: Pair<Long, Long>? = null
     private var latestRevision = -1L
     private var lastCursor = ""
     private var needsCatchup = false
@@ -514,6 +515,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         lastReads.clear()
         root = JSONObject()
         metadata = JSONObject()
+        lastPresenceRefresh = null
         selectedGeneration++
     }
 
@@ -645,7 +647,8 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
     }
 
     private suspend fun loadWorkspace(api: ChatApi, id: Long, selected: Long = scope.conversationId) {
-        val data = api.get("/w/$id/state" + if (foreground) "" else "?presence=0")
+        val visiting = foreground
+        val data = api.get("/w/$id/state" + if (visiting) "" else "?presence=0")
         val channels = data.optJSONArray("channels") ?: JSONArray()
         var after = data.optLong("next_channel")
         while (after > 0) {
@@ -661,6 +664,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         data.put("channels", channels)
         if (api !== currentApi) return
         applyWorkspace(api, id, data)
+        if (visiting) lastPresenceRefresh = id to SystemClock.elapsedRealtime()
         cache(api, "workspace:$id", data)
     }
 
@@ -998,8 +1002,13 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         poll = viewModelScope.launch {
             while (true) {
                 delay(10_000)
-                if (updates.isReceiving() && lastCursor.isNotBlank() && !needsCatchup) continue
                 try {
+                    val lastVisit = lastPresenceRefresh
+                    if (lastVisit == null || lastVisit.first != workspace ||
+                        SystemClock.elapsedRealtime() - lastVisit.second >= 45_000) {
+                        loadWorkspace(api, workspace, scope.conversationId)
+                    }
+                    if (updates.isReceiving() && lastCursor.isNotBlank() && !needsCatchup) continue
                     val frame = api.get("/w/$workspace/changes?channel=${scope.conversationId}&known=${Uri.encode(lastCursor)}")
                     liveFrame(api, workspace, scope, frame)
                     if (!chat.online) editChat { it.copy(online = true) }

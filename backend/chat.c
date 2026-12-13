@@ -633,7 +633,11 @@ bare_response *state_view(bare_request *r)
             run_sql(c.db,
                     "UPDATE members SET seen=unixepoch() WHERE workspace_id=? AND user_id=? AND seen<unixepoch()-60",
                     "ii", w, a);
-            context_commit(&c);
+            if (context_commit(&c) && c.db) {
+                Json *me = item(out, "me");
+                if (me) add_int(me,"seen",number(c.db,
+                    "SELECT seen FROM members WHERE workspace_id=? AND user_id=?","ii",w,a));
+            }
         }
     }
 #ifdef APP_HTML

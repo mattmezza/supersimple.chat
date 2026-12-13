@@ -45,6 +45,7 @@ import chat.supersimple.app.chat.ChatIconButton
 import chat.supersimple.app.chat.ChatKind
 import chat.supersimple.app.chat.ChatPerson
 import chat.supersimple.app.data.ChatApi
+import chat.supersimple.app.data.resolvedPresence
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -350,7 +351,7 @@ internal fun JSONObject.directoryPerson(api: ChatApi, workspace: Long, preferDis
         id, name,
         avatarUrl = if (version > 0) api.url("/w/$profileWorkspace/avatars/$id?v=$version") else "",
         color = panelText("color"),
-        presence = panelText("presence"),
+        presence = resolvedPresence(),
         statusEmoji = panelText("status_emoji").takeIf {
             val until = optLong("status_until")
             until == 0L || until > System.currentTimeMillis() / 1000
@@ -372,7 +373,7 @@ internal fun JSONObject.directoryConversation(api: ChatApi, workspace: Long): Ch
             avatarId, name,
             avatarUrl = if (version > 0) api.url("/w/$workspace/avatars/$avatarId?v=$version") else "",
             color = panelText("color"),
-            presence = panelText("presence"),
+            presence = resolvedPresence(),
         )
     } else null
     return ChatConversation(

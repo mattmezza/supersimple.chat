@@ -51,6 +51,20 @@ internal fun JSONObject.chatPresentation(): ChatPresentation = ChatPresentation(
     clock = text("clock", "locale"),
 )
 
+internal fun JSONObject.resolvedPresence(): String {
+    val setting = text("presence")
+    if (setting.isNotBlank() && setting != "automatic") return setting
+    text("effective_presence").takeIf(String::isNotBlank)?.let { return it }
+    if (setting.isBlank() && !has("seen") && !has("online")) return ""
+    // DM rows name the same workspace last-seen timestamp "online".
+    val elapsed = System.currentTimeMillis() / 1_000 - optLong("seen", optLong("online"))
+    return when {
+        elapsed < 180 -> "online"
+        elapsed < 900 -> "away"
+        else -> "offline"
+    }
+}
+
 internal fun ChatApi.person(row: JSONObject, workspace: Long, id: Long = row.optLong("id")): ChatPerson {
     val avatar = row.optLong("avatar_user", id)
     val version = row.optLong("avatar_version")
@@ -59,7 +73,7 @@ internal fun ChatApi.person(row: JSONObject, workspace: Long, id: Long = row.opt
         id, row.text("name", "Former teammate"),
         avatarUrl = if (avatar > 0 && version > 0) url("$avatarPath?v=$version") else "",
         color = row.text("color"),
-        presence = row.text("presence").ifBlank { if (row.optLong("online") > 0) "active" else "" },
+        presence = row.resolvedPresence(),
         statusEmoji = row.text("status_emoji"),
     )
 }
