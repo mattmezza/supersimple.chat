@@ -244,6 +244,7 @@ sealed interface ChatAction {
         val quoteId: Long = 0,
         val onComplete: (Boolean) -> Unit = {},
         val nonces: List<String> = emptyList(),
+        val onUploaded: (Int) -> Unit = {},
     ) : ChatAction
     data class Schedule(
         val scope: ChatScope,

@@ -401,6 +401,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
                     val limit = metadata.optLong("upload_max", Long.MAX_VALUE)
                     api.upload(route(workspace, action.scope.conversationId) + "/media?$args", app.contentResolver, file,
                         limit, if (index == 0) action.caption else "")
+                    action.onUploaded(index)
                 }
                 reload(api, workspace, action.scope)
             }

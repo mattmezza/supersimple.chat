@@ -109,8 +109,7 @@ internal class ChatDraft {
     var typingCount by mutableIntStateOf(0)
     var sending by mutableStateOf(false)
     var error by mutableStateOf("")
-    var uploadSignature = ""
-    var uploadNonce = ""
+    var uploadRetries = ChatUploadRetries()
     var scheduleSignature = ""
     var scheduleNonce = ""
     private var backup by mutableStateOf("")
@@ -179,8 +178,7 @@ internal class ChatDraft {
                 listOf(
                     it.field.text, it.field.selection.start, it.field.selection.end, it.editId,
                     it.scheduledId, it.scheduledDue, it.quoteId, it.quoteName, it.quoteText,
-                    ArrayList(it.files), it.backup, it.uploadSignature, it.uploadNonce,
-                    it.scheduleSignature, it.scheduleNonce,
+                    ArrayList(it.files), it.backup, it.uploadRetries.snapshot(), it.scheduleSignature, it.scheduleNonce,
                 )
             },
             restore = { saved ->
@@ -194,10 +192,11 @@ internal class ChatDraft {
                     quoteText = saved[8] as String
                     files = (saved[9] as? ArrayList<*>)?.filterIsInstance<String>().orEmpty()
                     backup = saved[10] as String
-                    uploadSignature = saved.getOrNull(11) as? String ?: ""
-                    uploadNonce = saved.getOrNull(12) as? String ?: ""
-                    scheduleSignature = saved.getOrNull(13) as? String ?: ""
-                    scheduleNonce = saved.getOrNull(14) as? String ?: ""
+                    val attempts = saved.getOrNull(11) as? ArrayList<*>
+                    uploadRetries = ChatUploadRetries(attempts?.filterIsInstance<String>().orEmpty())
+                    val schedule = if (attempts == null) 13 else 12
+                    scheduleSignature = saved.getOrNull(schedule) as? String ?: ""
+                    scheduleNonce = saved.getOrNull(schedule + 1) as? String ?: ""
                 }
             },
         )
@@ -331,20 +330,26 @@ internal fun ChatComposer(
             }
             attachedFiles.isNotEmpty() -> {
                 draft.sending = true
-                val signature = submissionSignature("${draft.quoteId}\n$body\n${attachedFiles.joinToString("\n")}")
-                if (signature != draft.uploadSignature) {
-                    draft.uploadSignature = signature
-                    draft.uploadNonce = UUID.randomUUID().toString()
+                val files = attachedFiles.map(Uri::parse)
+                val nonces = attachedFiles.mapIndexed { index, file ->
+                    val caption = if (index == 0) body else ""
+                    draft.uploadRetries.nonce(file, submissionSignature("${draft.quoteId}\n$caption"))
                 }
                 action(ChatAction.Attach(
-                    scope, attachedFiles.map(Uri::parse), body, draft.quoteId,
-                    onComplete = complete {
-                        attachedFiles.forEach { releaseAttachment(context, Uri.parse(it)) }
-                        draft.clear()
-                        draft.uploadSignature = ""
-                        draft.uploadNonce = ""
+                    scope, files, body, draft.quoteId,
+                    onComplete = complete(draft::clear),
+                    nonces = nonces,
+                    onUploaded = { index ->
+                        val uploaded = attachedFiles[index]
+                        draft.files = draft.files.filterNot { it == uploaded }
+                        draft.uploadRetries.discard(uploaded)
+                        releaseAttachment(context, files[index])
+                        if (index == 0) {
+                            draft.field = TextFieldValue()
+                            draft.storeText("")
+                        }
+                        if (draft.files.isEmpty()) draft.clearQuote()
                     },
-                    nonces = attachedFiles.indices.map { "${draft.uploadNonce}-$it" },
                 ))
             }
             else -> {
@@ -507,6 +512,7 @@ internal fun ChatComposer(
                                 )
                                 ChatIconButton(Icons.Outlined.Close, "Remove $name", {
                                     draft.files = draft.files.filterNot { it == value }
+                                    draft.uploadRetries.discard(value)
                                     releaseAttachment(context, uri)
                                 }, enabled = !draft.sending)
                             }
