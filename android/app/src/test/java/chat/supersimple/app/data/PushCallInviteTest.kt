@@ -13,7 +13,8 @@ class PushCallInviteTest {
         assertTrue(invite.valid(now))
         assertTrue(invite.valid(now + 44))
         assertFalse(invite.valid(now + 45))
-        assertFalse(invite.valid(now - 1))
+        assertTrue(invite.valid(now - 5))
+        assertFalse(invite.valid(now - 6))
     }
 
     @Test fun rejectsInvalidScopeOrRoom() {

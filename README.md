@@ -291,7 +291,7 @@ Keep the key stable across restarts. In Docker, mount it read-only at the config
 
 From **Preferences → Notifications**, enable Web Push in each browser. On iOS and iPadOS, add Super Simple Chat to the Home Screen first. Super Simple Chat batches unread browser activity, waits briefly before sending, and delivers at most one push per device per 90 seconds after successful delivery. New activity replaces the previous system notification. Browser settings and device Focus modes still apply. [Apple’s Home Screen Web Push requirements](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)
 
-The Android app uses an installed UnifiedPush distributor for prompt activity and incoming direct-message call alerts. Set the distributor origins on the server, then enable **Android notifications** in the app's Preferences. [Android push setup](docs/guides/identity-notifications.md#android-push)
+The Android app uses UnifiedPush for timely messages and incoming calls. Devices with Google Play Services can use the app’s built-in delivery option. Set the permitted distributor origins on the server, then enable **Android notifications** in the app's Preferences. [Android push setup](docs/guides/identity-notifications.md#android-push)
 
 The daily digest is enabled by default when SMTP is configured. It sends when there is unread activity, at the selected local time and IANA timezone. The default is 09:00 in the detected timezone, falling back to UTC. Messages contain a themed HTML version and a plain-text alternative. Disable the digest or pause delivery in **Preferences → Notifications**.
 

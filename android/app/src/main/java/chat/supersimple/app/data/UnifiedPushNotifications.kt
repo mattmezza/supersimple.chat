@@ -54,6 +54,7 @@ internal object UnifiedPushNotifications {
     private val vapid = Regex("[A-Za-z0-9_-]{87}")
     private val registrationLock = Mutex()
     private val callLock = Mutex()
+    private val actionLock = Any()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutableStatus = MutableStateFlow(PushStatus.OFF)
     val status = mutableStatus.asStateFlow()
@@ -68,13 +69,22 @@ internal object UnifiedPushNotifications {
 
     internal data class CallInvite(val workspace: Long, val channel: Long, val room: String, val expires: Long) {
         fun valid(now: Long): Boolean = workspace > 0 && channel > 0 && identifier.matches(room) &&
-            expires > now && expires - now <= 45
+            expires > now && expires - now <= 50
     }
 
     private fun prefs(app: ChatApplication) = app.getSharedPreferences(Preferences, Context.MODE_PRIVATE)
     private fun token() = UUID.randomUUID().toString().replace("-", "")
     private fun now() = System.currentTimeMillis() / 1_000L
     private fun canNotify(app: ChatApplication) = app.storage.notifications && ActivityNotifications.allowed(app)
+
+    fun createCallChannel(context: Context) {
+        context.getSystemService(NotificationManager::class.java)
+            .createNotificationChannel(NotificationChannel(CallChannel, "Incoming calls", NotificationManager.IMPORTANCE_HIGH)
+                .apply {
+                    setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build())
+                })
+    }
 
     private fun registration(app: ChatApplication): Registration? {
         val settings = prefs(app)
@@ -90,7 +100,7 @@ internal object UnifiedPushNotifications {
 
     private fun matches(app: ChatApplication, api: ChatApi, current: Registration): Boolean =
         app.api.value === api && api.origin == current.origin && api.sessionBinding == current.session &&
-            registration(app) == current
+            app.storage.boundTo(api.server, current.session) && registration(app) == current
 
     suspend fun sync(app: ChatApplication, api: ChatApi, userId: Long, enabled: Boolean) =
         withContext(Dispatchers.IO) {
@@ -99,6 +109,7 @@ internal object UnifiedPushNotifications {
                 val session = api.sessionBinding
                 if (!enabled || !canNotify(app) || session == null || userId <= 0) {
                     removeRegistration(app, api)
+                    ActivityNotifications.dismiss(app)
                     mutableStatus.value = PushStatus.OFF
                     return@withLock
                 }
@@ -120,8 +131,9 @@ internal object UnifiedPushNotifications {
                 }
 
                 val distributors = UnifiedPush.getDistributors(app)
+                val preferred = distributors.filterNot { it == app.packageName }.ifEmpty { distributors }
                 val distributor = UnifiedPush.getSavedDistributor(app)?.takeIf { it in distributors }
-                    ?: distributors.singleOrNull()
+                    ?: preferred.singleOrNull()
                 if (distributor == null) {
                     removeRegistration(app, api)
                     mutableStatus.value = if (distributors.isEmpty()) PushStatus.NO_DISTRIBUTOR
@@ -227,12 +239,15 @@ internal object UnifiedPushNotifications {
             val current = registration(app)?.takeIf { it.instance == instance } ?: return@inCallback
             val api = app.api.value
             if (!matches(app, api, current) || !canNotify(app)) return@inCallback
-            if (notice.optString("kind") == "call") {
-                val invite = CallInvite(notice.optLong("workspace"), notice.optLong("channel"),
-                    notice.optString("room"), notice.optLong("expires"))
-                if (invite.valid(now())) notifyCall(app, api, current, invite)
-            } else {
-                ActivityNotifications.refresh(app, api)
+            when (notice.optString("kind")) {
+                "call", "call_cancel" -> {
+                    val invite = CallInvite(notice.optLong("workspace"), notice.optLong("channel"),
+                        notice.optString("room"), notice.optLong("expires"))
+                    if (!invite.valid(now())) return@inCallback
+                    if (notice.optString("kind") == "call") notifyCall(app, api, current, invite)
+                    else cancelCall(app, api, current, invite)
+                }
+                "activity" -> ActivityNotifications.refresh(app, api)
             }
         }
     }
@@ -252,21 +267,19 @@ internal object UnifiedPushNotifications {
             val manager = app.getSystemService(NotificationManager::class.java)
             if (manager.activeNotifications.any { it.tag == invite.room && it.id == CallNotification }) return@withLock
             val entry = fetchCall(api, current, invite) ?: return@withLock
-            val remaining = invite.expires - now()
+            val localRemaining = invite.expires - now()
+            val remaining = minOf(localRemaining, entry.optLong("remaining", localRemaining), 45L)
             if (remaining <= 0 || app.foreground || !matches(app, api, current) || !canNotify(app)) return@withLock
             val base = Uri.parse(api.origin).buildUpon().appendQueryParameter("w", invite.workspace.toString())
                 .appendQueryParameter("c", invite.channel.toString()).build()
             val link = base.buildUpon().appendQueryParameter("call", invite.room).build()
             val answerToken = token()
-            val settings = prefs(app)
-            // A live token also suppresses repeated alerts after the notification has been swiped away.
-            if (settings.getString("answer:${invite.room}", null) != null) return@withLock
-            val extras = settings.edit()
-            settings.all.forEach { (key, value) ->
-                if (key.startsWith("answer:") && (value as? String)?.substringBefore(':')?.toLongOrNull()
-                        ?.let { it <= now() } != false) extras.remove(key)
+            synchronized(actionLock) {
+                // A live token suppresses duplicate alerts, including after the notification is dismissed.
+                val settings = prefs(app)
+                if (settings.getString("answer:${invite.room}", null) != null) return@withLock
+                saveCallProof(app, invite, "${current.instance}:$answerToken")
             }
-            extras.putString("answer:${invite.room}", "${invite.expires}:${current.instance}:$answerToken").apply()
             val answer = PendingIntent.getActivity(app, 0,
                 Intent(AnswerCallAction, link, app, MainActivity::class.java).putExtra(AnswerToken, answerToken),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -275,11 +288,7 @@ internal object UnifiedPushNotifications {
                     .putExtra(AnswerToken, answerToken), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val open = PendingIntent.getActivity(app, 0, Intent(Intent.ACTION_VIEW, base, app, MainActivity::class.java),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            manager.createNotificationChannel(NotificationChannel(CallChannel, "Incoming calls", NotificationManager.IMPORTANCE_HIGH)
-                .apply {
-                    setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build())
-                })
+            createCallChannel(app)
             val caller = Person.Builder().setName(entry.optString("name").ifBlank { "Super Simple Chat" }).build()
             val notice = NotificationCompat.Builder(app, CallChannel)
                 .setSmallIcon(R.drawable.ic_chat_notification)
@@ -289,10 +298,35 @@ internal object UnifiedPushNotifications {
                 .setContentIntent(open)
                 .setAutoCancel(true)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(NotificationCompat.Builder(app, CallChannel)
+                    .setSmallIcon(R.drawable.ic_chat_notification)
+                    .setContentTitle("Incoming Super Simple Chat call")
+                    .build())
+                .setSilent(entry.optString("call_sound") == "off")
                 .setOnlyAlertOnce(true)
                 .setTimeoutAfter(remaining * 1_000)
                 .build()
             if (canNotify(app)) NotificationManagerCompat.from(app).notify(invite.room, CallNotification, notice)
+        }
+    }
+
+    private fun saveCallProof(app: ChatApplication, invite: CallInvite, proof: String) {
+        val settings = prefs(app)
+        val editor = settings.edit()
+        settings.all.forEach { (key, value) ->
+            if (key.startsWith("answer:") && (value as? String)?.substringBefore(':')?.toLongOrNull()
+                    ?.let { it <= now() } != false) editor.remove(key)
+        }
+        editor.putString("answer:${invite.room}", "${invite.expires}:$proof").apply()
+    }
+
+    private suspend fun cancelCall(app: ChatApplication, api: ChatApi, current: Registration, invite: CallInvite) {
+        callLock.withLock {
+            if (matches(app, api, current) && invite.valid(now())) {
+                // The cancel can arrive before the initial invitation on another delivery path.
+                synchronized(actionLock) { saveCallProof(app, invite, "cancelled") }
+                dismissCall(app, invite.room)
+            }
         }
     }
 
@@ -309,15 +343,16 @@ internal object UnifiedPushNotifications {
         val room = link.getQueryParameter("call")?.takeIf(identifier::matches) ?: return null
         val workspace = link.getQueryParameter("w")?.toLongOrNull() ?: return null
         val channel = link.getQueryParameter("c")?.toLongOrNull() ?: return null
-        val settings = prefs(app)
-        val proof = settings.getString("answer:$room", null) ?: return null
-        val expires = proof.substringBefore(':').toLongOrNull() ?: return null
-        val invite = CallInvite(workspace, channel, room, expires)
-        val expected = Uri.parse(api.origin).buildUpon().appendQueryParameter("w", workspace.toString())
-            .appendQueryParameter("c", channel.toString()).appendQueryParameter("call", room).build()
-        if (link != expected || !invite.valid(now()) || proof != "$expires:${current.instance}:$presented") return null
-        // Retain an unusable token until expiry to suppress replays of the push itself.
-        settings.edit().putString("answer:$room", "$expires:consumed").apply()
+        val invite = synchronized(actionLock) {
+            val proof = prefs(app).getString("answer:$room", null) ?: return null
+            val expires = proof.substringBefore(':').toLongOrNull() ?: return null
+            val candidate = CallInvite(workspace, channel, room, expires)
+            val expected = Uri.parse(api.origin).buildUpon().appendQueryParameter("w", workspace.toString())
+                .appendQueryParameter("c", channel.toString()).appendQueryParameter("call", room).build()
+            if (link != expected || !candidate.valid(now()) || proof != "$expires:${current.instance}:$presented") return null
+            saveCallProof(app, candidate, "consumed")
+            candidate
+        }
         dismissCall(app, room)
         return link to invite
     }

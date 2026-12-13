@@ -78,6 +78,7 @@
             </intent-filter>
         </service>
         <receiver android:name=".data.DeclinePushCallReceiver" android:exported="false" />
+        <receiver android:name=".data.NotificationActionReceiver" android:exported="false" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

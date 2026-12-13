@@ -48,6 +48,18 @@ When testing a self-hosted Videocalls deployment, use separate accounts to start
 
 ## Notifications
 
-Turn on **Android notifications** in Preferences and grant Android's notification permission. With a supported UnifiedPush distributor, the app can receive activity and direct-message call alerts in the background. Install a distributor and, if you have several, use **Choose push distributor** in Preferences. Self-hosted deployments must enable their distributor origins in the server configuration. See the [Android push setup guide](../docs/guides/identity-notifications.md#android-push).
+Turn on **Android notifications** in Preferences and grant Android's notification permission. If your device has Google Play Services, the app can receive Web Push through Google's built-in delivery option. On other devices, install a UnifiedPush distributor supported by your server. Use **Choose push distributor** in Preferences to change the delivery option. See the [Android push setup guide](../docs/guides/identity-notifications.md#android-push).
 
-Android's scheduled work checks for unread activity as a fallback, so alerts can be delayed. Timely incoming call alerts while the app is closed require a working push registration. Activity and unread counts update while the app is open.
+Each workspace controls which messages trigger alerts. The default includes direct and group messages, mentions, and followed threads. Use **Mute conversation** in conversation details to keep a conversation’s unread history without its alerts. When available, notifications offer **Reply** and **Mark read**. Preview text follows the workspace preference, and Android's lock screen settings control what appears while locked. Incoming calls offer **Answer** and **Decline**.
+
+Android's scheduled work checks for unread activity every 15 minutes or later when the device is idle. Timely incoming calls while the app is closed require a working push registration. Removing the app from Recents can still allow push. Android's **Force stop** blocks background delivery until you open the app again. Use **Android notification settings** to manage the sound and visibility of each notification category.
+
+To build without the embedded Google delivery option, add `-PsscEmbeddedFcm=false` to the Gradle command.
+
+### Verify background delivery
+
+Use a disposable server database and two test accounts. Generate a separate VAPID key with `supersimplechat push-keygen` and use it in `SSC_VAPID_KEY_FILE`. Set `SSC_PUSH_SUBJECT` to a contact URI and allow only `https://fcm.googleapis.com` in `SSC_UNIFIED_PUSH_ORIGINS`. Connect a Play Services phone to the test server, grant notification permission, and confirm background push is active in Preferences. A server on your computer can use the USB forwarding above. Calls also need a reachable Videocalls fixture.
+
+After removing the app from Recents, send a DM from the second account. Verify the alert arrives, send an inline reply, and check that it appears once in the sender's conversation. Send another message to check **Mark read**, then mute the conversation and confirm a new message appears in unread history without an alert. Use a second workspace to check independent notification choices. With the phone locked, check that private previews follow device settings.
+
+Start a call from the other account while the app is in the background. Check **Answer** and **Decline** on separate calls, then end a call from the caller’s side and verify the incoming alert clears. Check that an unanswered invite expires. Sign out from the test account and verify that new activity no longer alerts the phone. Remove the disposable server database and its VAPID key after testing.
