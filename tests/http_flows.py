@@ -434,46 +434,43 @@ def android_sso_flow(base, database, headers, account_id):
         assert conn.execute("SELECT issuer FROM users WHERE email='owner@example.test'").fetchone() == (None,)
 
 
-def catalog_and_polls(owner, member, guest, outsider, ws):
+def catalog_and_reminders(owner, member, guest, outsider, ws):
     workspace = f"/w/{ws}"
     channel = owner.settings(ws, "channel", {"name":"app-fixture"})["id"]
     room = f"{workspace}/c/{channel}"
     catalog = room+"/apps"
     apps = workspace+"/apps"
-    command = {"text":'/poll "Pick a day" "Monday" "Tuesday"'}
-
     outsider.call(catalog, code=401)
     guest.call(catalog, code=404)
     member.call(room+"/details/join", {})
     assert member.call(apps)["policy"] == "approval"
-    assert member.call(room+"/command", command) == {"handled":False}
-    member.call(catalog, {"action":"install", "app":"polls"}, code=403)
-    member.call(catalog, {"action":"request", "app":"polls"})
+    assert "polls" not in {app["key"] for app in member.call(catalog)["apps"]}
+    assert member.call(room+"/command", {"text":"/poll obsolete"}) == {"handled":False}
+    member.call(catalog, {"action":"install", "app":"rss"}, code=403)
+    member.call(catalog, {"action":"request", "app":"rss"})
     [pending] = owner.call(apps)["requests"]
-    assert (pending["app_key"],pending["channel_id"]) == ("polls",channel)
+    assert (pending["app_key"],pending["channel_id"]) == ("rss",channel)
     member.call(apps, {"action":"approve", "id":pending["id"]}, code=403)
     owner.call(apps, {"action":"approve", "id":pending["id"]}, csrf=False, code=403)
     owner.call(apps, {"action":"approve", "id":pending["id"]})
-    assert next(app for app in member.call(catalog)["apps"] if app["key"]=="polls")["request_status"] == "approved"
-    assert [entry["command"] for entry in member.call(room+"/commands?q=%2Fpo")] == ["/poll"]
-    invalid = member.call(room+"/command", {"text":'/poll "One" "Same" "Same"'})
-    assert invalid["handled"] and "choices" in invalid["text"]
-    assert member.call(room+"/command", command) == {"handled":True}
+    assert next(app for app in member.call(catalog)["apps"] if app["key"]=="rss")["request_status"] == "approved"
 
-    def poll():
-        return next(message for message in owner.call(room+"/timeline?data=1")["messages"]
-                    if message["body"].startswith("Pick a day"))
-
-    def counts():
-        return [(vote["emoji"],vote["total"]) for vote in poll()["reactions"]]
-
-    assert counts() == [("1️⃣",0),("2️⃣",0)]
-    for desired in (True, False):
-        member.call(room+"/messages/reaction", {"id":poll()["id"], "emoji":"1️⃣", "reacted":desired})
-        assert counts() == [("1️⃣",int(desired)),("2️⃣",0)]
-    owner.call(catalog, {"action":"disable", "app":"polls"})
-    assert member.call(room+"/commands?q=%2Fpo") == []
-    assert counts() == [("1️⃣",0),("2️⃣",0)]
+    remind = room+"/command"
+    assert [entry["command"] for entry in member.call(room+"/commands?q=%2Fre")] == ["/remind"]
+    assert "09:00" in member.call(remind, {"text":"/remind me about Anton's msg tomorrow"})["text"]
+    assert member.call(remind, {"text":'/remind here "Standup time @here: pls post in 🧵" every working day at 9am'})["handled"]
+    config = catalog+"/reminders/configuration"
+    [entry] = owner.call(config)["entries"]
+    assert entry["repeat"] == "weekdays" and entry["body"] == "Standup time @here: pls post in 🧵"
+    assert "Anton's msg" not in owner.call(remind, {"text":"/remind list"})["text"]
+    assert "Personal: Anton's msg" in member.call(remind, {"text":"/remind list"})["text"]
+    member.call(catalog, {"action":"disable", "app":"reminders"}, code=403)
+    owner.call(catalog, {"action":"disable", "app":"reminders"})
+    assert member.call(room+"/commands?q=%2Fre") == []
+    owner.call(config, code=404)
+    owner.call(catalog, {"action":"enable", "app":"reminders"})
+    assert owner.call(config)["entries"] == []
+    assert "Personal: Anton's msg" in member.call(remind, {"text":"/remind list"})["text"]
 
     legacy = owner.settings(ws, "integration", {"kind":"inbound", "channel":channel, "name":"Legacy webhook"})["token"]
     owner.call(catalog, {"action":"install", "app":"webhooks"})
@@ -1234,7 +1231,7 @@ def run(base, database):
     Client(base).call("/authenticate/login",owner_login,headers={"X-Forwarded-For":"198.51.100.4"})
     thread_directory(owner,member,guest,outsider,ws,general,dm,other,database)
     attachment_previews(owner,member,outsider,ws,database)
-    catalog_and_polls(owner,member,guest,outsider,ws)
+    catalog_and_reminders(owner,member,guest,outsider,ws)
     with sqlite3.connect(database) as conn:
         assert conn.execute("PRAGMA integrity_check").fetchone()==("ok",)
         assert conn.execute("PRAGMA foreign_key_check").fetchall()==[]

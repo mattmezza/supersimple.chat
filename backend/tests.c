@@ -276,11 +276,16 @@ static void channel_automation_reminders(const app_state *state)
     wall=-1;
     assert(reminder_due(tomorrow,spring,zone,&repeat,&wall)==spring+13*3600);
     assert(!strcmp(tomorrow,"Check the queue"));
+    char default_clock[]="Anton's msg tomorrow";
+    assert(reminder_due(default_clock,spring,zone,&repeat,&wall)==spring+13*3600);
+    assert(!strcmp(default_clock,"Anton's msg"));
+    char weekdays[]="\"Standup time @here: pls post in 🧵\" every working day at 9am";
+    assert(reminder_due(weekdays,spring,zone,&repeat,&wall)==spring+37*3600);
+    assert(!strcmp(repeat,"weekdays") && wall==9*3600);
 
     Id now=time(NULL);
     sqlite3 *db=chat_db(state);
-    assert(db && run_sql(db,"INSERT INTO official_app_installations(workspace_id,app_key) VALUES(1,'reminders')",""));
-    assert(run_sql(db,"INSERT INTO official_app_channels(workspace_id,app_key,channel_id) VALUES(1,'reminders',1)",""));
+    assert(db && official_app_enabled(db,1,1,"reminders"));
     assert(run_sql(db,"INSERT INTO channel_reminders(channel_id,created_by,body,due,repeat,timezone,wall_seconds) "
         "VALUES(1,1,'Durable reminder',?, 'daily','UTC',?)","ii",now-1,(now-1)%86400));
     Id id=sqlite3_last_insert_rowid(db);
@@ -292,10 +297,25 @@ static void channel_automation_reminders(const app_state *state)
     assert(job_id>0 && number(db,"SELECT count(*) FROM bare_jobs WHERE kind='channel_automation' AND payload=?", "s",job.payload)==1);
     assert(official_automation_job((void *)state,&job,NULL)==BARE_OK);
     assert(official_automation_job((void *)state,&job,NULL)==BARE_OK);
-    assert(number(db,"SELECT count(*) FROM messages WHERE original_author='Channel Reminders' AND body='Durable reminder'","")==1);
+    assert(number(db,"SELECT count(*) FROM messages WHERE original_author='Reminders' AND body='Durable reminder'","")==1);
     assert(number(db,"SELECT due FROM channel_reminders WHERE id=? AND job_id IS NULL","i",id)==now-1+86400);
-    assert(run_sql(db,"DELETE FROM official_app_channels WHERE workspace_id=1 AND app_key='reminders' AND channel_id=1",""));
+    assert(run_sql(db,"INSERT INTO channel_reminders(channel_id,created_by,body,due,repeat,timezone,wall_seconds,personal) "
+        "VALUES(1,1,'Private reminder',?,'','UTC',?,1)","ii",now-1,(now-1)%86400));
+    Id personal=sqlite3_last_insert_rowid(db);
+    assert(run_sql(db,"INSERT INTO channel_reminder_disables VALUES(1)",""));
+    assert(!official_app_enabled(db,1,1,"reminders"));
     assert(number(db,"SELECT count(*) FROM channel_reminders WHERE id=?","i",id)==0);
+    official_automation_schedule(state,now);
+    job.id=number(db,"SELECT job_id FROM channel_reminders WHERE id=?","i",personal);
+    snprintf(job.payload,sizeof(job.payload),"reminder:%lld",personal);
+    assert(job.id>0 && official_automation_job((void *)state,&job,NULL)==BARE_OK);
+    Id inbox=number(db,"SELECT id FROM channels WHERE workspace_id=1 AND reminder_owner=1","");
+    assert(inbox>0 && !channel_access(db,inbox,2,NULL,NULL));
+    assert(number(db,"SELECT count(*) FROM messages WHERE body='Private reminder' AND channel_id=?","i",inbox)==1);
+    assert(number(db,"SELECT count(*) FROM activity a JOIN messages m ON m.id=a.message_id "
+                     "WHERE m.channel_id=? AND a.user_id=1 AND a.reason=3","i",inbox)==1);
+    assert(run_sql(db,"DELETE FROM channel_reminder_disables WHERE channel_id=1",""));
+    assert(run_sql(db,"DELETE FROM channels WHERE id=?","i",inbox));
     chat_close(db);
 }
 

@@ -5,16 +5,17 @@ Open **Apps** in the workspace sidebar, or open **Apps in this channel** from th
 | App | What you can do |
 | --- | --- |
 | RSS Feeds | Subscribe a channel to a public RSS or Atom URL with `/feed subscribe https://example.com/feed.xml`. Use `/feed list` to see subscriptions. |
-| Channel Reminders | Enter `/remind here to Review the inbox in 30 minutes` or `/remind here to Check the queue every weekday at 09:00`. Use `/remind list` to see upcoming reminders. |
-| Polls | Enter `/poll "What day works?" "Monday" "Tuesday"`. Channel members vote using the numbered reactions. They can vote for more than one choice. |
-| GIFs | Open the GIF picker in the composer, search Klipy, and choose a GIF to send. Your server operator can [configure GIF search](/docs/configure/#gif-search-with-klipy). |
+| Reminders | Enter `/remind me about Anton's msg tomorrow` for a private message, or `/remind here "Standup time @here: pls post in 🧵" every working day at 9am` for a channel message. Use `/remind list` to see upcoming reminders. |
+| GIFs | Enter `/gif good morning` or open the GIF picker in the composer. Choose a result to send it. Your server operator can [configure GIF search](/docs/configure/#gif-search-with-klipy). |
 | Incoming Webhooks | Enable it in a channel, then have an admin create a webhook URL for a service to post updates. Send JSON such as `{"text":"Build finished"}` to that URL. |
 
-RSS subscriptions and reminders can also be managed from the channel’s Apps page. Removing a channel’s app access stops its subscriptions and reminders and revokes webhook URLs created through the catalog.
+Reminders work by default. Channel managers can disable them from the channel’s **Apps** page. Disabling them cancels the channel’s scheduled reminders. Personal reminders arrive in a private **Personal reminders** conversation. Dates without a time use 9am in your time zone, and working days are Monday through Friday.
+
+Manage RSS subscriptions from the channel’s **Apps** page. Removing access to RSS or Incoming Webhooks stops that channel’s subscriptions or revokes webhook URLs created through the catalog.
 
 ## Create a bot and grant access
 
-Go to **Workspace settings → Apps → Manage bots**. Create a bot, copy its token, and explicitly grant access to each channel it needs. Tokens are independent of user sessions. Use the same screen to rotate or disable them.
+Go to **Workspace settings → Integrations → Manage bots**. Create a bot, copy its token, and explicitly grant access to each channel it needs. Tokens are independent of user sessions. Use the same screen to rotate or disable them.
 
 ## Native Bot API
 
@@ -65,7 +66,7 @@ Use the string IDs, timestamps, and cursors Super Simple Chat returns for Slack-
 
 ## Slash commands
 
-1. In **Workspace settings → Apps → Add integration**, choose **Slack-compatible slash command**. Enter the app name, a command such as `/deploy`, an optional usage hint, and its public HTTPS endpoint. Choose the whole workspace or one channel. An enabled channel command takes precedence over a workspace command with the same name.
+1. In **Workspace settings → Integrations → Add integration**, choose **Slack-compatible slash command**. Enter the app name, a command such as `/deploy`, an optional usage hint, and its public HTTPS endpoint. Choose the whole workspace or one channel. An enabled channel command takes precedence over a workspace command with the same name.
 2. Copy the signing secret into your app or bot. Verify `X-Slack-Signature` and `X-Slack-Request-Timestamp` against the raw form-encoded POST before using `command`, `text`, or the caller and conversation IDs. A DM has a `D` ID and the name `directmessage`. [Slack request signing](https://docs.slack.dev/authentication/verifying-requests-from-slack/)
 3. Type `/` in the main composer and pick a command or enter its name. Members can invoke workspace commands in their joined channels, DMs, and group DMs where they can post. Start a message with a space before `/` to send it as ordinary text.
 
@@ -77,6 +78,6 @@ Commands run through HTTPS from the main composer. Compatibility covers signed f
 
 ## Events and webhooks
 
-Create integrations from **Workspace settings → Apps**. Slack-compatible message events require a public HTTPS receiver. Verify `X-Slack-Signature` and `X-Slack-Request-Timestamp` using the generated signing secret. Native outbound hooks use `X-Chat-Signature` (HMAC-SHA256 of the exact request body) and `X-Chat-Delivery`, a 64-character hex delivery ID that stays the same across retries. Store it with your side effect and answer 2xx to an ID you have already processed. Earlier releases sent a numeric ID, so widen any column that stores it. A receiver that does not answer 2xx within 5 seconds is retried with growing delays, 13 attempts over about 70 minutes. Deliveries queued for an integration that is then disabled are marked failed. Use `SSC_WEBHOOK_CA_FILE` for a custom trust bundle.
+Create integrations from **Workspace settings → Integrations**. Slack-compatible message events require a public HTTPS receiver. Verify `X-Slack-Signature` and `X-Slack-Request-Timestamp` using the generated signing secret. Native outbound hooks use `X-Chat-Signature` (HMAC-SHA256 of the exact request body) and `X-Chat-Delivery`, a 64-character hex delivery ID that stays the same across retries. Store it with your side effect and answer 2xx to an ID you have already processed. Earlier releases sent a numeric ID, so widen any column that stores it. A receiver that does not answer 2xx within 5 seconds is retried with growing delays, 13 attempts over about 70 minutes. Deliveries queued for an integration that is then disabled are marked failed. Use `SSC_WEBHOOK_CA_FILE` for a custom trust bundle.
 
 Incoming webhook URLs accept JSON with a `text` field and return plain-text `ok`. The same token works as a bearer credential on `/hooks/messages`, where you can pass a nonce to deduplicate retries. Keep bot and integration tokens in your secret store.

@@ -126,7 +126,7 @@ internal fun WorkspaceManagement(data: JSONObject, workspaceName: String, base: 
     }
     ManageCard("More workspace settings on the web") {
         listOf("members" to "Members and roles", "invitations" to "Pending invitations", "signup" to "Signup links",
-            "apps" to "Integrations", "data" to "Data management", "audit" to "Audit log").forEach { (tab, title) ->
+            "apps" to "Apps", "integrations" to "Integrations", "data" to "Data management", "audit" to "Audit log").forEach { (tab, title) ->
             ManageLink(title) { actions.browse(context, api.url(web + tab)) }
         }
         Text(api.origin, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)

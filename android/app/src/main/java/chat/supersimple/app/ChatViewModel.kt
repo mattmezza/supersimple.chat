@@ -389,6 +389,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
             ChatAction.Refresh -> refresh()
             ChatAction.DismissNotice -> editChat { it.copy(notice = "") }
             ChatAction.DismissCommandReply -> editChat { it.copy(commandReply = "") }
+            ChatAction.DismissGifCommand -> editChat { it.copy(gifQuery = null) }
             ChatAction.OpenSearch -> {
                 previousDestination = chat.destination
                 editChat { it.copy(destination = ChatDestination.Search) }
@@ -791,7 +792,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         screen.update { it.copy(panel = null, recentConversations = history) }
         val current = chat.conversations.firstOrNull { it.id == channel }
         editChat { it.copy(destination = destination, conversation = current, timeline = ChatTimeline(loading = true),
-            scheduled = emptyList(), mentions = emptyList(), commandReply = "") }
+            scheduled = emptyList(), mentions = emptyList(), commandReply = "", gifQuery = null) }
         updateTimeline(loading = true)
         restartLive()
         work = viewModelScope.launch {
@@ -1159,7 +1160,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
                 val response = api.post("$base/command", obj("text" to body))
                 if (!response.flag("handled")) throw IOException("This command is unavailable in this conversation.")
                 if (scope == action.scope && api === currentApi) {
-                    editChat { it.copy(commandReply = response.text("text")) }
+                    editChat { it.copy(commandReply = response.text("text"), gifQuery = response.opt("gif_query") as? String) }
                 }
                 reload(api, workspace, action.scope)
                 val receipt = response.text("receipt")

@@ -62,7 +62,7 @@
 </script>
 <div class="page-head"><h1 tabindex="-1">Workspace settings</h1></div>
 <nav class="tabs settings-tabs" aria-label="Workspace settings">
-  {#each [["general","General"],["members","Members and roles"],["invitations","Invitations"],["signup","Signup links"],["apps","Integrations"],["data","Data management"],["audit","Audit log"]] as [id,label]}
+  {#each [["general","General"],["members","Members and roles"],["invitations","Invitations"],["signup","Signup links"],["apps","Apps"],["integrations","Integrations"],["data","Data management"],["audit","Audit log"]] as [id,label]}
     <button type="button" data-setting={'tab-' + id} class:current={tab === id} aria-current={tab === id ? "page" : undefined}
       onclick={() => show(id)}>{label}</button>
   {/each}
@@ -120,7 +120,8 @@
   </DataBox>
 {:else if tab === "apps"}
   <AppCatalog {...catalog} data={data.catalog} embedded />
-  <DataBox title="Connected apps and automations">
+{:else if tab === "integrations"}
+  <DataBox title="Connected integrations">
     {#snippet actions()}<div class="box-actions">
       <button type="button" class="primary" data-setting="integration" onclick={() => action("integration")}><Icon name="plus"/> Add integration</button>
       <button type="button" class="secondary" data-do="bots"><Icon name="circle-dot"/> Manage bots</button>

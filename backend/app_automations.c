@@ -186,19 +186,17 @@ static bool normalize_url(const char *url,const char *base,char out[2049])
 
 static bool automation_live(sqlite3 *db,Id workspace,Id channel,const char *app)
 {
-    return official_app_enabled(db,workspace,channel,app) &&
-        number(db,"SELECT 1 FROM channels WHERE id=? AND workspace_id=? AND archived IS NULL AND kind<>'dm'",
-            "ii",channel,workspace);
+    return official_app_enabled(db,workspace,channel,app);
 }
 
-static bool automation_message(sqlite3 *db,Id workspace,Id channel,const char *app,const char *body,const char *source)
+static bool automation_message(sqlite3 *db,Id workspace,Id channel,const char *app,const char *body,const char *source,Id actor)
 {
-    const char *author=app_is_feed(app) ? "RSS Feeds" : "Channel Reminders";
+    const char *author=app_is_feed(app) ? "RSS Feeds" : "Reminders";
     if (!run_sql(db,"INSERT INTO messages(channel_id,official_app,original_author,body,source_body) VALUES(?,?,?,?,?)",
         "issss",channel,app,author,body,source)) return false;
     Id message=sqlite3_last_insert_rowid(db);
     return (!strstr(body,"://") || save_message_links(db,message,body)) &&
-        activity_message(db,workspace,message,false);
+        activity_message_as(db,workspace,message,false,actor);
 }
 
 static bool feed_publish(sqlite3 *db,Json *row,Feed *feed,const char *url)
@@ -221,7 +219,7 @@ static bool feed_publish(sqlite3 *db,Json *row,Feed *feed,const char *url)
         Buffer body={0};
         if (*entry->title) buf(&body,"`%s`",entry->title);
         if (*link) buf(&body,"%s%s",body.len ? "\n" : "",link);
-        bool sent=!body.failed && body.len && automation_message(db,workspace,channel,rss_app,body.data,"");
+        bool sent=!body.failed && body.len && automation_message(db,workspace,channel,rss_app,body.data,"",0);
         clear(&body);
         if (!sent) return false;
     }
@@ -342,12 +340,25 @@ static Id recurring_due(const char *repeat,const char *zone,Id previous,Id wall_
     return utc_time(zone,day+wall_seconds);
 }
 
-static bool reminder_post(sqlite3 *db,Id workspace,Id channel,Id actor,const char *body)
+static Id reminder_inbox(sqlite3 *db,Id workspace,Id recipient)
 {
+    if (!run_sql(db,"INSERT INTO channels(workspace_id,name,kind,created_by,reminder_owner) "
+                 "VALUES(?1,printf('personal-reminders:%lld',?2),'dm',?2,?2) "
+                 "ON CONFLICT(workspace_id,reminder_owner) WHERE reminder_owner IS NOT NULL DO NOTHING",
+                 "ii",workspace,recipient)) return 0;
+    Id channel=number(db,"SELECT id FROM channels WHERE workspace_id=? AND reminder_owner=?","ii",workspace,recipient);
+    if (!channel || !run_sql(db,"INSERT OR IGNORE INTO channel_members(channel_id,user_id) VALUES(?,?)",
+                             "ii",channel,recipient)) return 0;
+    return channel;
+}
+
+static bool reminder_post(sqlite3 *db,Id workspace,Id channel,Id actor,const char *body,bool personal)
+{
+    if (personal) channel=reminder_inbox(db,workspace,actor);
     Buffer resolved={0};
-    bool sent=resolve_mentions(db,workspace,actor,body,&resolved) &&
+    bool sent=channel && resolve_mentions(db,workspace,actor,body,&resolved) &&
         automation_message(db,workspace,channel,reminder_app,resolved.data ? resolved.data : body,
-            resolved.data ? body : "");
+            resolved.data ? body : "",personal ? 0 : actor);
     clear(&resolved);
     return sent;
 }
@@ -356,11 +367,12 @@ static bool reminder_job_finish(sqlite3 *db,Json *row,Id now)
 {
     Id id=val(row,"id"), channel=val(row,"channel_id"), workspace=val(row,"workspace_id");
     Id author=val(row,"created_by"), scope=0;
-    if (!automation_live(db,workspace,channel,reminder_app)) return true;
+    bool personal=flag(row,"personal");
     bool authorized=channel_access(db,channel,author,&scope,NULL) && scope==workspace &&
-        channel_joined(db,channel,author) && channel_post_allowed(db,channel,author);
+        channel_joined(db,channel,author) && (personal ||
+        (automation_live(db,workspace,channel,reminder_app) && channel_post_allowed(db,channel,author)));
     const char *repeat=str(row,"repeat");
-    if (authorized && !reminder_post(db,workspace,channel,author,str(row,"body"))) return false;
+    if (authorized && !reminder_post(db,workspace,channel,author,str(row,"body"),personal)) return false;
     if (!authorized || !*repeat)
         return run_sql(db,"DELETE FROM channel_reminders WHERE id=?","i",id);
     Id next=recurring_due(repeat,str(row,"timezone"),val(row,"due"),val(row,"wall_seconds"),now);
@@ -388,22 +400,24 @@ bare_status official_automation_job(void *context,const bare_job *job,const bare
     return BARE_INVALID;
 }
 
-/* Catalog grants are channel-scoped for these two apps. Skip jobs already leased or waiting for a retry. */
-#define DUE_AUTOMATIONS(table, app, kind, condition, limit) \
-    "SELECT a.id FROM " table " a JOIN channels c ON c.id=a.channel_id " \
-    "JOIN official_app_channels grant_row ON grant_row.channel_id=c.id AND grant_row.workspace_id=c.workspace_id " \
-    "AND grant_row.app_key='" app "' WHERE a.due<=? AND c.archived IS NULL AND c.kind<>'dm' " condition \
+/* Skip jobs already leased or waiting for a retry. */
+#define AUTOMATION_QUEUE(kind, limit) \
     " AND NOT EXISTS(SELECT 1 FROM bare_jobs j WHERE j.id=a.job_id AND j.state IN ('pending','running') " \
     "AND j.kind='channel_automation' AND j.payload='" kind ":'||a.id) ORDER BY a.due,a.id LIMIT " limit
 
 static Json *due_feeds(sqlite3 *db,Id now)
 {
-    return rows(db,DUE_AUTOMATIONS("channel_feeds","rss","feed","AND c.posting='everyone'","2"),"i",now);
+    return rows(db,"SELECT a.id FROM channel_feeds a JOIN channels c ON c.id=a.channel_id "
+        "JOIN official_app_channels g ON g.channel_id=c.id AND g.workspace_id=c.workspace_id AND g.app_key='rss' "
+        "WHERE a.due<=? AND c.archived IS NULL AND c.kind<>'dm' AND c.posting='everyone' "
+        AUTOMATION_QUEUE("feed","2"),"i",now);
 }
 
 static Json *due_reminders(sqlite3 *db,Id now)
 {
-    return rows(db,DUE_AUTOMATIONS("channel_reminders","reminders","reminder","","16"),"i",now);
+    return rows(db,"SELECT a.id FROM channel_reminders a JOIN channels c ON c.id=a.channel_id WHERE a.due<=? "
+        "AND (a.personal OR (c.archived IS NULL AND NOT EXISTS(SELECT 1 FROM channel_reminder_disables d WHERE d.channel_id=c.id))) "
+        AUTOMATION_QUEUE("reminder","16"),"i",now);
 }
 
 static bool queue_automations(bare_tx *tx,Json *entries,const char *kind,const char *record_job,size_t limit,Id now)
@@ -463,9 +477,8 @@ void official_automation_schedule(const app_state *app,Id now)
 
 enum { FEEDS_PER_CHANNEL=20, REMINDERS_PER_CHANNEL=50, REMINDER_BODY_MAX=2000 };
 static const char feed_help[]="Use /feed subscribe https://example.com/feed.xml, /feed list, or /feed remove <id>.";
-static const char reminder_help[]="Use /remind here to Review the inbox in 30 minutes, "
-    "/remind here to Check the queue every weekday at 09:00, or "
-    "/remind here to Share the report tomorrow at 10:00. "
+static const char reminder_help[]="Try /remind me about the report tomorrow or /remind here \"Post updates in the thread\" "
+    "every working day at 9am. Dates without a time use 9am in your time zone. "
     "Use /remind list or /remind remove <id> to manage reminders.";
 
 typedef struct { int status; const char *text; } AutomationResult;
@@ -486,15 +499,17 @@ static bool repeat_supported(const char *repeat)
     return !*repeat || !strcmp(repeat,"daily") || !strcmp(repeat,"weekdays") || !strcmp(repeat,"weekly");
 }
 
-static Json *automation_entries(const Context *c,const char *app)
+static Json *automation_entries(const Context *c,const char *app,bool private_entries)
 {
     bool manage=channel_manage(c);
     if (app_is_feed(app))
         return rows(c->db,"SELECT id,url,title,created_by,? AS can_remove,"
             "CASE WHEN failures>0 THEN 'error' WHEN initialized=1 THEN 'active' ELSE 'pending' END AS status "
             "FROM channel_feeds WHERE channel_id=? ORDER BY id","ii",(Id)manage,c->channel);
-    return rows(c->db,"SELECT id,body,due,repeat,created_by,? OR created_by=? AS can_remove "
-        "FROM channel_reminders WHERE channel_id=? ORDER BY due,id","iii",(Id)manage,c->actor->id,c->channel);
+    return rows(c->db,"SELECT r.id,r.body,r.due,r.repeat,r.created_by,r.personal,?1 OR r.created_by=?2 AS can_remove "
+        "FROM channel_reminders r JOIN channels ch ON ch.id=r.channel_id WHERE ch.workspace_id=?3 AND "
+        "((r.channel_id=?4 AND r.personal=0) OR (?5 AND r.personal=1 AND r.created_by=?2)) ORDER BY r.due,r.id",
+        "iiiii",(Id)manage,c->actor->id,c->workspace,c->channel,(Id)private_entries);
 }
 
 static bool automation_can_create(const Context *c,const char *app)
@@ -521,10 +536,12 @@ static AutomationResult add_feed(const Context *c,const char *address)
     return (AutomationResult){200,"Feed subscribed. New items will appear here after the first check."};
 }
 
-static AutomationResult add_reminder(const Context *c,const char *body,Id due,const char *repeat,Id wall_seconds)
+static AutomationResult add_reminder(const Context *c,const char *body,Id due,const char *repeat,Id wall_seconds,bool personal)
 {
     if (!automation_can_create(c,reminder_app))
         return (AutomationResult){403,"Join the channel and make sure you can post to set a reminder."};
+    if (!personal && number(c->db,"SELECT 1 FROM channels WHERE id=? AND kind='dm'","i",c->channel))
+        return (AutomationResult){422,"Use /remind me to set a personal reminder, or open a channel to remind everyone there."};
     Id now=time(NULL);
     size_t length=strlen(body);
     if (!length || length>REMINDER_BODY_MAX || strspn(body," \t\n\r")==length ||
@@ -536,15 +553,25 @@ static AutomationResult add_reminder(const Context *c,const char *body,Id due,co
     if (wall_seconds<0) wall_seconds=local-midnight;
     if (!strcmp(repeat,"weekdays") && !work_day(midnight))
         return (AutomationResult){422,"Choose a weekday for a reminder that repeats on weekdays."};
-    if (number(c->db,"SELECT count(*) FROM channel_reminders WHERE channel_id=?","i",c->channel)>=REMINDERS_PER_CHANNEL)
-        return (AutomationResult){422,"This channel has reached its reminder limit."};
-    if (!run_sql(c->db,"INSERT INTO channel_reminders(channel_id,created_by,body,due,repeat,timezone,wall_seconds) "
-        "VALUES(?,?,?,?,?,?,?)","iisissi",c->channel,c->actor->id,body,due,repeat,zone,wall_seconds))
+    Id count=personal
+        ? number(c->db,"SELECT count(*) FROM channel_reminders WHERE created_by=? AND personal=1","i",c->actor->id)
+        : number(c->db,"SELECT count(*) FROM channel_reminders WHERE channel_id=? AND personal=0","i",c->channel);
+    if (count>=REMINDERS_PER_CHANNEL)
+        return (AutomationResult){422,personal ? "You have reached your personal reminder limit." : "This channel has reached its reminder limit."};
+    if (!run_sql(c->db,"INSERT INTO channel_reminders(channel_id,created_by,body,due,repeat,timezone,wall_seconds,personal) "
+        "VALUES(?,?,?,?,?,?,?,?)","iisissii",c->channel,c->actor->id,body,due,repeat,zone,wall_seconds,(Id)personal))
         return (AutomationResult){503,"Unable to set the reminder."};
-    return (AutomationResult){200,"Reminder set for this channel."};
+    char date[32], confirmation[200];
+    time_t wall=(time_t)local;
+    struct tm when;
+    if (!gmtime_r(&wall,&when) || !strftime(date,sizeof(date),"%a, %b %d at %H:%M",&when))
+        return (AutomationResult){200,personal ? "Personal reminder set." : "Reminder set for this channel."};
+    snprintf(confirmation,sizeof(confirmation),"%s %s (%s).",
+             personal ? "I’ll send you a private reminder on" : "I’ll remind this channel on",date,zone);
+    return (AutomationResult){200,request_string(c->req,(bare_str){confirmation,strlen(confirmation)})};
 }
 
-static AutomationResult remove_automation(const Context *c,const char *app,Id id)
+static AutomationResult remove_automation(const Context *c,const char *app,Id id,bool private_entries)
 {
     bool feed=app_is_feed(app), manage=channel_manage(c);
     if (feed && !manage) return (AutomationResult){403,"Only a channel manager can remove a feed."};
@@ -552,8 +579,10 @@ static AutomationResult remove_automation(const Context *c,const char *app,Id id
         "Enter the reminder ID from /remind list."};
     bool removed=feed
         ? run_sql(c->db,"DELETE FROM channel_feeds WHERE channel_id=? AND id=?","ii",c->channel,id)
-        : run_sql(c->db,"DELETE FROM channel_reminders WHERE channel_id=? AND id=? AND (? OR created_by=?)",
-            "iiii",c->channel,id,(Id)manage,c->actor->id);
+        : run_sql(c->db,"DELETE FROM channel_reminders WHERE id=?1 AND "
+                  "((personal=0 AND channel_id=?2 AND (?3 OR created_by=?4)) OR "
+                  "(personal=1 AND ?5 AND created_by=?4 AND channel_id IN (SELECT id FROM channels WHERE workspace_id=?6)))",
+                  "iiiiii",id,c->channel,(Id)manage,c->actor->id,(Id)private_entries,c->workspace);
     if (!removed) return (AutomationResult){503,feed ? "Unable to remove the feed." : "Unable to remove the reminder."};
     if (!sqlite3_changes(c->db))
         return (AutomationResult){404,feed ? "Feed unavailable." : "Reminder unavailable."};
@@ -592,7 +621,7 @@ bare_response *official_automation_config(bare_request *req)
         Json *input=read_json(bare_request_body(req));
         const char *action=automation_string(input,"action");
         AutomationResult result={422,"Choose an app action."};
-        if (!strcmp(action,"remove")) result=remove_automation(&c,app,automation_integer(input,"id"));
+        if (!strcmp(action,"remove")) result=remove_automation(&c,app,automation_integer(input,"id"),false);
         if (!strcmp(action,"create")) {
             if (app_is_feed(app)) result=add_feed(&c,automation_string(input,"url"));
             else {
@@ -600,7 +629,7 @@ bare_response *official_automation_config(bare_request *req)
                 const char *repeat=value ? automation_string(input,"repeat") : "";
                 if (!value || (json_object_is_type(value,json_type_string) &&
                     (size_t)json_object_get_string_len(value)==strlen(repeat)))
-                    result=add_reminder(&c,automation_string(input,"body"),automation_integer(input,"due"),repeat,-1);
+                    result=add_reminder(&c,automation_string(input,"body"),automation_integer(input,"due"),repeat,-1,false);
             }
         }
         json_object_put(input);
@@ -610,7 +639,7 @@ bare_response *official_automation_config(bare_request *req)
                 result.status==200 ? "Unable to save the changes." : result.text);
         }
     }
-    Json *entries=automation_entries(&c,app);
+    Json *entries=automation_entries(&c,app,false);
     Json *out=entries ? json_object_new_object() : NULL;
     if (out) {
         for (size_t n=0;n<json_object_array_length(entries);n++) {
@@ -644,7 +673,7 @@ static bool append_automation_command(const Context *c,const char *prefix,Json *
 bool official_automation_commands(const Context *c,const char *prefix,Json *options)
 {
     return options && append_automation_command(c,prefix,options,rss_app,"/feed","RSS Feeds","subscribe, list, or remove") &&
-        append_automation_command(c,prefix,options,reminder_app,"/remind","Channel Reminders","set, list, or remove");
+        append_automation_command(c,prefix,options,reminder_app,"/remind","Reminders","me or here, then what and when");
 }
 
 static const char *skip_space(const char *p)
@@ -702,24 +731,51 @@ static Id reminder_delay(const char *text)
     return count*scale;
 }
 
+static int named_weekday(const char *text,size_t length)
+{
+    static const char *const days[]={"Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"};
+    for (int i=0;i<7;i++)
+        if ((length==3 || length==strlen(days[i])) && !strncasecmp(text,days[i],length)) return i;
+    return -1;
+}
+
+static bool date_clock(const char *clock,Id *seconds)
+{
+    clock=skip_space(clock);
+    if (word(clock,"at")) clock=skip_space(clock+2);
+    if (!*clock || !strcasecmp(clock,"morning")) *seconds=9*3600;
+    else if (!strcasecmp(clock,"noon")) *seconds=12*3600;
+    else return reminder_clock(clock,seconds);
+    return true;
+}
+
 static Id reminder_date(const char *text,Id now,const char *zone)
 {
-    Id seconds=0;
+    if (word(text,"on")) text=skip_space(text+2);
+    Id seconds, midnight=day_start(local_time(zone,now));
     if (word(text,"tomorrow") || word(text,"today")) {
         bool tomorrow=word(text,"tomorrow");
-        const char *clock=skip_space(text+(tomorrow ? 8 : 5));
-        if (word(clock,"at")) clock=skip_space(clock+2);
-        if (!reminder_clock(clock,&seconds)) return 0;
-        return utc_time(zone,day_start(local_time(zone,now))+(tomorrow ? 86400LL : 0)+seconds);
+        return date_clock(text+(tomorrow ? 8 : 5),&seconds)
+            ? utc_time(zone,midnight+(tomorrow ? 86400LL : 0)+seconds) : 0;
     }
-    if (strlen(text)<12 || text[4]!='-' || text[7]!='-' || (text[10]!='T' && text[10]!=' ')) return 0;
+    bool next=word(text,"next");
+    const char *day=next ? skip_space(text+4) : text;
+    size_t length=strcspn(day," \t");
+    int weekday=named_weekday(day,length);
+    if (weekday>=0 && date_clock(day+length,&seconds)) {
+        Id due=midnight+((weekday-week_day(midnight)+7)%7)*86400LL+seconds;
+        if (due<midnight+86400 && next) due+=7*86400LL;
+        if (utc_time(zone,due)<=now) due+=7*86400LL;
+        return utc_time(zone,due);
+    }
+    if (strlen(text)<10 || text[4]!='-' || text[7]!='-' || (text[10] && text[10]!='T' && text[10]!=' ')) return 0;
     struct tm date={0};
     const char *end=strptime(text,"%Y-%m-%d",&date);
-    if (end!=text+10 || !reminder_clock(skip_space(end+1),&seconds)) return 0;
-    int year=date.tm_year, month=date.tm_mon, day=date.tm_mday;
-    Id midnight=timegm(&date);
-    if (date.tm_year!=year || date.tm_mon!=month || date.tm_mday!=day) return 0;
-    return utc_time(zone,midnight+seconds);
+    if (end!=text+10 || !date_clock(*end=='T' ? end+1 : end,&seconds)) return 0;
+    int year=date.tm_year, month=date.tm_mon, date_day=date.tm_mday;
+    Id day_time=timegm(&date);
+    if (date.tm_year!=year || date.tm_mon!=month || date.tm_mday!=date_day) return 0;
+    return utc_time(zone,day_time+seconds);
 }
 
 static char *last_phrase(char *text,const char *phrase)
@@ -732,24 +788,27 @@ static char *last_phrase(char *text,const char *phrase)
 static Id reminder_repeat(char *text,Id now,const char *zone,const char **repeat,Id *wall_seconds)
 {
     char *at=last_phrase(text," at ");
-    Id seconds=0;
-    if (!at || !reminder_clock(skip_space(at+4),&seconds)) return 0;
-    *at=0;
+    Id seconds=9*3600;
+    if (at) {
+        if (!date_clock(at+4,&seconds)) return 0;
+        *at=0;
+    }
     trim_end(text);
     Id day=day_start(local_time(zone,now));
     if (!strcasecmp(text,"day") || !strcasecmp(text,"daily")) {
         *repeat="daily";
         if (utc_time(zone,day+seconds)<=now) day+=86400;
-    } else if (!strcasecmp(text,"weekday") || !strcasecmp(text,"weekdays")) {
+    } else if (!strcasecmp(text,"weekday") || !strcasecmp(text,"weekdays") || !strcasecmp(text,"working day") ||
+               !strcasecmp(text,"working days") || !strcasecmp(text,"workday") || !strcasecmp(text,"workdays") ||
+               !strcasecmp(text,"mon-fri") || !strcasecmp(text,"Monday to Friday")) {
         *repeat="weekdays";
         if (utc_time(zone,day+seconds)<=now) day+=86400;
         while (!work_day(day)) day+=86400;
     } else {
-        static const char *const days[]={"Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"};
         int target=week_day(day);
         if (strcasecmp(text,"week") && strcasecmp(text,"weekly")) {
-            for (target=0;target<7;target++) if (!strcasecmp(text,days[target])) break;
-            if (target==7) return 0;
+            target=named_weekday(text,strlen(text));
+            if (target<0) return 0;
         }
         *repeat="weekly";
         day+=((target-week_day(day)+7)%7)*86400LL;
@@ -774,18 +833,22 @@ static Id reminder_due(char *text,Id now,const char *zone,const char **repeat,Id
         Id delay=reminder_delay(skip_space(split+4));
         if (delay) { *split=0; return now+delay; }
     }
-    split=last_phrase(text," on ");
-    if (split) {
-        Id due=reminder_date(skip_space(split+4),now,zone);
-        if (due) { *split=0; return due; }
-    }
-    split=last_phrase(text," tomorrow at ");
-    if (split) {
-        Id seconds;
-        if (reminder_clock(skip_space(split+13),&seconds)) {
-            *split=0;
-            return utc_time(zone,day_start(local_time(zone,now))+86400+seconds);
+    char *at=last_phrase(text," at ");
+    for (char *p=text; *p; p++) {
+        if (*p!=' ' || p==text) continue;
+        const char *tail=skip_space(p+1);
+        Id due=reminder_date(tail,now,zone);
+        if (!due) continue;
+        *p=0;
+        if (at && at+3==p) *at=0;
+        else if (at && at+4<p) {
+            Id seconds;
+            if (date_clock(at+4,&seconds)) {
+                due=utc_time(zone,day_start(local_time(zone,due))+seconds);
+                *at=0;
+            }
         }
+        return due;
     }
     split=last_phrase(text," at ");
     if (split) {
@@ -806,14 +869,6 @@ static Id reminder_due(char *text,Id now,const char *zone,const char **repeat,Id
         }
         free(clock);
         return due;
-    }
-    split=last_phrase(text," tomorrow ");
-    if (split) {
-        Id seconds;
-        if (reminder_clock(skip_space(split+10),&seconds)) {
-            *split=0;
-            return utc_time(zone,day_start(local_time(zone,now))+86400+seconds);
-        }
     }
     return 0;
 }
@@ -846,7 +901,7 @@ static void preview_entry(char *out,size_t size,const char *text)
 
 static bare_response *automation_list(Context *c,const char *app)
 {
-    Json *list=automation_entries(c,app);
+    Json *list=automation_entries(c,app,true);
     if (!list) return automation_problem(c,503,"Unable to list channel apps.");
     Buffer text={0};
     bool feed=app_is_feed(app);
@@ -869,19 +924,20 @@ static bare_response *automation_list(Context *c,const char *app)
             char date[24]="";
             if (gmtime_r(&local,&calendar)) strftime(date,sizeof(date),"%Y-%m-%d %H:%M",&calendar);
             const char *repeat=str(entry,"repeat");
-            buf(&text,"%s%lld. %s · %s %s%s%s",text.len ? "\n" : "",val(entry,"id"),preview,date,zone,
+            buf(&text,"%s%lld. %s%s · %s %s%s%s",text.len ? "\n" : "",val(entry,"id"),
+                flag(entry,"personal") ? "Personal: " : "",preview,date,zone,
                 *repeat ? " · " : "",repeat);
         }
     }
     json_object_put(list);
     bare_response *response=text.failed ? automation_problem(c,503,"Unable to list channel apps.") :
         automation_reply(c,text.data ? text.data : feed ? "This channel has no feed subscriptions." :
-            "This channel has no upcoming reminders.");
+            "You and this channel have no upcoming reminders.");
     clear(&text);
     return response;
 }
 
-static const char *reminder_target(const Context *c,const char *text)
+static const char *reminder_target(const Context *c,const char *text,bool *personal)
 {
     size_t target=strcspn(text," \t\r\n");
     if (*text=='#') {
@@ -890,16 +946,20 @@ static const char *reminder_target(const Context *c,const char *text)
             !strncasecmp(text+1,col(s,0),target-1);
         sqlite3_finalize(s);
         if (!here) return NULL;
-    } else if (word(text,"me") || *text=='@') return NULL;
+    } else if (word(text,"me")) *personal=true;
+    else if (*text=='@') return NULL;
     else if (!word(text,"here")) return text;
     const char *body=skip_space(text+target);
-    return word(body,"to") ? skip_space(body+2) : body;
+    if (word(body,"to")) return skip_space(body+2);
+    if (*personal && word(body,"about")) return skip_space(body+5);
+    return body;
 }
 
 static AutomationResult reminder_from_command(const Context *c,const char *command)
 {
-    const char *body=reminder_target(c,command);
-    if (!body) return (AutomationResult){422,"Set a reminder for this channel by using /remind here."};
+    bool personal=false;
+    const char *body=reminder_target(c,command,&personal);
+    if (!body) return (AutomationResult){422,"Use /remind me for a personal reminder or /remind here for this channel."};
     char *text=strdup(body);
     if (!text) return (AutomationResult){503,"Unable to set the reminder."};
     char zone[97];
@@ -908,7 +968,16 @@ static AutomationResult reminder_from_command(const Context *c,const char *comma
     const char *repeat="";
     Id wall_seconds=-1, due=reminder_due(text,now,zone,&repeat,&wall_seconds);
     trim_end(text);
-    AutomationResult result=due ? add_reminder(c,text,due,repeat,wall_seconds) : (AutomationResult){422,reminder_help};
+    size_t length=strlen(text);
+    char *message=text;
+    if (length>=2 && (*text=='"' || *text=='\'') && text[length-1]==*text) {
+        text[length-1]=0;
+        message++;
+    } else if (length>=6 && !strncmp(text,"“",3) && !strcmp(text+length-3,"”")) {
+        text[length-3]=0;
+        message+=3;
+    }
+    AutomationResult result=due ? add_reminder(c,message,due,repeat,wall_seconds,personal) : (AutomationResult){422,reminder_help};
     free(text);
     return result;
 }
@@ -916,7 +985,9 @@ static AutomationResult reminder_from_command(const Context *c,const char *comma
 bare_response *official_automation_command(Context *c,const char *command,const char *arguments)
 {
     const char *app=!strcmp(command,"/feed") ? rss_app : !strcmp(command,"/remind") ? reminder_app : NULL;
-    if (!app || !automation_live(c->db,c->workspace,c->channel,app)) return NULL;
+    if (!app) return NULL;
+    if (!automation_live(c->db,c->workspace,c->channel,app))
+        return app_is_feed(app) ? NULL : automation_reply(c,"Reminders are disabled here. Open this channel’s Apps page to check its settings.");
     bool feed=app_is_feed(app);
     char *input=strdup(arguments);
     if (!input) return automation_problem(c,503,"Command temporarily unavailable.");
@@ -931,7 +1002,7 @@ bare_response *official_automation_command(Context *c,const char *command,const 
     else {
         AutomationResult result={422,help};
         if (word(input,"remove") || word(input,"cancel") || word(input,"delete"))
-            result=remove_automation(c,app,integer(skip_space(input+6)));
+            result=remove_automation(c,app,integer(skip_space(input+6)),true);
         else if (feed && word(input,"subscribe")) result=add_feed(c,skip_space(input+9));
         else if (!feed) result=reminder_from_command(c,input);
         if (result.status==200 && !request_commit(c->req))

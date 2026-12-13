@@ -316,8 +316,7 @@ void message_markup(Buffer *b,const char *text,const Context *c,bool prefer)
 static Json *channel_rows(const Context *c, Id after, Id only, Id limit)
 {
     Id a = c->actor->id;
-    return rows(
-            c->db,
+    static const char fields[] =
             "SELECT c.id,c.kind,c.topic,c.created_by,c.revision,c.archived,c.auto_join,c.name slug,"
             "coalesce(c.last_activity,c.created) activity_at,"
             CHAT_CONVERSATION_NAME("c","cm.user_id","?6",CHAT_SCOPED_NAME("u","up","?6")) " AS name,"
@@ -344,7 +343,8 @@ static Json *channel_rows(const Context *c, Id after, Id only, Id limit)
             /* ponytail: unread stops at 100 because the sidebar shows 99+; keep per-user counters if exact counts matter. */
             "CASE WHEN ?1=0 THEN (SELECT count(*) FROM (SELECT 1 FROM messages x WHERE x.channel_id=c.id AND x.thread_id IS NULL AND "
             "x.id>coalesce(cr.last_id,0) AND x.user_id IS NOT ?2 LIMIT 100)) ELSE 0 END unread,"
-            "c.last_message_id latest,rr.id room,rr.mode room_mode "
+            "c.last_message_id latest,rr.id room,rr.mode room_mode ";
+    static const char scope[] =
             "FROM (SELECT *," CHAT_GROUP_DM("channels") " group_dm FROM channels) c "
             "LEFT JOIN channel_members cm ON cm.channel_id=c.id AND cm.user_id=?2 "
             "LEFT JOIN channel_reads cr ON cr.channel_id=c.id AND cr.user_id=?2 "
@@ -357,8 +357,13 @@ static Json *channel_rows(const Context *c, Id after, Id only, Id limit)
             "WHERE c.workspace_id=?3 AND c.id>?4 AND (?1=0 OR c.id=?1) AND "
             "(?1<>0 OR (c.archived IS NULL AND NOT EXISTS(SELECT 1 FROM hidden_dms h WHERE h.channel_id=c.id AND h.user_id=cm.user_id))) "
             "AND (cm.user_id IS NOT NULL OR (?1<>0 AND ((c.kind='public' AND ?5<>'guest') OR "
-            "(c.kind='private' AND c.members_only=0 AND ?5 IN('owner','admin'))))) ORDER BY c.id LIMIT ?7",
-            "iiiisii",only,a,c->workspace,after,c->role,(Id)prefers_display_names(c),limit);
+            "(c.kind='private' AND c.members_only=0 AND ?5 IN('owner','admin'))))) ORDER BY c.id LIMIT ?7";
+    Buffer query={0};
+    buf(&query,"%s%s",fields,scope);
+    Json *result=query.failed ? NULL : rows(c->db,query.data,"iiiisii",only,a,c->workspace,after,c->role,
+                                            (Id)prefers_display_names(c),limit);
+    clear(&query);
+    return result;
 }
 
 static uint64_t change_number(uint64_t stamp, Id value)

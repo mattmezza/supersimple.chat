@@ -29,6 +29,11 @@
   }
 
   function disable(app) {
+    if (app.key === "reminders") {
+      confirmAction("Disable reminders in this channel?", "Scheduled messages for this channel will be canceled.",
+        "Disable reminders", () => change("disable", { app: app.key }));
+      return;
+    }
     const removeWebhooks = app.key === "webhooks" && data.webhooks?.length;
     const description = removeWebhooks ? "Webhook URLs created for this app in the channel will stop working."
       : "This removes the channel’s app permission.";
@@ -115,6 +120,8 @@
       <div class="app-footer">
         <div class="app-status">
           {#if !app.available}<span>Requires setup</span>
+          {:else if app.key === "reminders" && !channel}<span><Icon name="check"/> Enabled by default</span>
+          {:else if app.key === "reminders" && !app.enabled}<span>Disabled in this channel</span>
           {:else if app.workspace_enabled}<span><Icon name="check"/> Enabled across workspace</span>
           {:else if channel && app.granted}<span><Icon name="check"/> Enabled in this channel</span>
           {:else if app.installed}<span>{channel ? "Installed in workspace" : "Installed"}</span>
@@ -126,8 +133,11 @@
         <div class="app-actions">
           {#if channel}
             {#if app.granted && data.can_manage}
-              <button type="button" class="secondary" disabled={busy} onclick={() => disable(app)}>Remove channel access</button>
-            {:else if app.available && !app.enabled}
+              <button type="button" class="secondary" disabled={busy} onclick={() => disable(app)}>
+                {app.key === "reminders" ? "Disable in channel" : "Remove channel access"}</button>
+            {:else if app.key === "reminders" && !app.enabled && data.can_manage}
+              <button type="button" class="primary" disabled={busy} onclick={() => change("enable", { app: app.key })}>Enable in channel</button>
+            {:else if app.key !== "reminders" && app.available && !app.enabled}
               {#if app.installed && data.can_enable}
                 <button type="button" class="primary" disabled={busy} onclick={() => change("enable", { app: app.key })}>Enable in channel</button>
               {:else if !app.installed && data.can_install && data.can_enable}
@@ -140,7 +150,7 @@
               <button type="button" class="secondary" aria-expanded={configuration === app.key}
                 onclick={() => configuration = configuration === app.key ? "" : app.key}>{configuration === app.key ? "Hide settings" : "Configure"}</button>
             {/if}
-          {:else if app.installed && data.admin}
+          {:else if app.key !== "reminders" && app.installed && data.admin}
             {#if app.key === "gifs" && (app.available || app.workspace_enabled)}
               <button type="button" class="secondary" disabled={busy} onclick={() => change(app.workspace_enabled ? "workspace-disable" : "workspace-enable", { app: app.key })}>
                 {app.workspace_enabled ? "Remove workspace access" : "Enable across workspace"}
@@ -160,8 +170,8 @@
         <p class="app-usage">Ask whoever runs your server to <a href="https://supersimple.chat/docs/configure/#gif-search-with-klipy"
           target="_blank" rel="noopener noreferrer">configure GIF search with Klipy</a>.</p>
       {/if}
-      {#if app.enabled && channel && app.key === "polls"}
-        <p class="app-usage">In the message composer, enter <code>/poll "Question" "First choice" "Second choice"</code>.</p>
+      {#if app.enabled && app.key === "gifs"}
+        <p class="app-usage">Enter <code>/gif</code> followed by what you want to find, or choose GIFs in the composer.</p>
       {/if}
       {#if app.enabled && configuration === app.key && (app.key === "rss" || app.key === "reminders")}
         <div class="app-usage"><AppConfiguration app={app.key} {confirmAction}

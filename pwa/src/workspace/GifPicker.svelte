@@ -1,7 +1,7 @@
 <script>
   import { onMount, tick } from "svelte";
 
-  let { load, send, close } = $props();
+  let { initialQuery = "", load, send, close } = $props();
   let dialog, search;
   let query = $state("");
   let items = $state([]);
@@ -15,6 +15,7 @@
   let timer;
 
   onMount(() => {
+    query = initialQuery;
     dialog.showModal();
     search.focus();
     refresh(1);

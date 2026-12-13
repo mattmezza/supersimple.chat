@@ -1517,8 +1517,10 @@ function setGifButton(form, visible) {
   if (button) button.hidden = !visible;
 }
 function pickGif(trigger) {
-  const form = trigger.form;
-  if (trigger.hidden || closeGifPicker || form.hasAttribute("data-scheduled-edit")) return;
+  if (!trigger.hidden) openGifPicker(trigger.form, "", trigger);
+}
+function openGifPicker(form, initialQuery, trigger) {
+  if (closeGifPicker || form.hasAttribute("data-scheduled-edit")) return;
   if (!navigator.onLine) return toast("Reconnect to search GIFs.");
   const { channel, workspace, thread } = composerInfo(form);
   if (!channel) return;
@@ -1526,6 +1528,7 @@ function pickGif(trigger) {
   const route = path(channel,workspace) + "/gifs";
   const selections = new WeakMap();
   const close = mountGifPicker({
+    initialQuery,
     load: (q, page, signal) => api(`${route}?${new URLSearchParams({ q, page })}`, undefined, { signal }),
     send: async (choice, q) => {
       const target = composerInfo(form);
@@ -1773,6 +1776,8 @@ $("#composer").addEventListener("submit", async (event) => {
       });
       await afterWrite(current.channel);
       await finishDM(draft, current.channel);
+      if (typeof result.gif_query === "string" && state.channel === current.channel && state.workspace === current.workspace)
+        openGifPicker(form, result.gif_query, composer);
       return;
     }
     if (current.id) {

@@ -191,7 +191,7 @@ static bool workspace_route_exists(const char *screen, const char *selection)
             "preferences", "analytics", "settings", "search", "scheduled", "archived", "saved", "threads", "apps", NULL});
     if (!strcmp(screen, "preferences")) return preference_tab_exists(selection);
     if (!strcmp(screen, "settings")) return path_choice(selection,
-        (const char *const[]){"general", "people", "members", "invitations", "signup", "groups", "apps", "bots", "data", "audit", NULL});
+        (const char *const[]){"general", "people", "members", "invitations", "signup", "groups", "apps", "integrations", "bots", "data", "audit", NULL});
     return !strcmp(screen, "analytics") &&
         path_choice(selection, (const char *const[]){"workspace", "organization", "channel", "storage", NULL});
 }

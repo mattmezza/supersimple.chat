@@ -212,6 +212,7 @@ data class ChatUiState(
     val admin: Boolean = false,
     val canCreateChannel: Boolean = true,
     val commandReply: String = "",
+    val gifQuery: String? = null,
     val notice: String = "",
     val messageLinkBase: String = "",
     val autoRead: Boolean = true,
@@ -228,6 +229,7 @@ sealed interface ChatAction {
     data object Refresh : ChatAction
     data object DismissNotice : ChatAction
     data object DismissCommandReply : ChatAction
+    data object DismissGifCommand : ChatAction
     data object OpenSearch : ChatAction
     data class OpenPanel(val panel: ChatPanel, val id: Long = 0) : ChatAction
     data class SelectWorkspace(val id: Long) : ChatAction

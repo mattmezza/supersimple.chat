@@ -10,8 +10,7 @@ typedef struct {
 
 static const OfficialApp catalog[] = {
     {"rss", "RSS Feeds", "Follow feeds and post new articles in a channel.", "rss"},
-    {"reminders", "Channel Reminders", "Schedule one-time or recurring reminders for a channel.", "clock"},
-    {"polls", "Polls", "Ask a question and let channel members vote.", "chart-no-axes-column"},
+    {"reminders", "Reminders", "Schedule a private reminder or a recurring message in a channel.", "clock"},
     {"gifs", "GIFs", "Find and share GIFs from Klipy.", "image"},
     {"webhooks", "Incoming Webhooks", "Let an external service post messages to a channel.", "webhook"},
 };
@@ -30,12 +29,17 @@ static bool available(const OfficialApp *app)
 
 bool official_app_installed(sqlite3 *db, Id workspace, const char *app_key)
 {
+    if (!strcmp(app_key, "reminders")) return workspace > 0;
     return number(db, "SELECT 1 FROM official_app_installations WHERE workspace_id=? AND app_key=?",
                   "is", workspace, app_key) > 0;
 }
 
 bool official_app_enabled(sqlite3 *db, Id workspace, Id channel, const char *app_key)
 {
+    if (!strcmp(app_key, "reminders"))
+        return channel && number(db, "SELECT 1 FROM channels c WHERE c.id=? AND c.workspace_id=? AND c.archived IS NULL "
+                      "AND NOT EXISTS(SELECT 1 FROM channel_reminder_disables d WHERE d.channel_id=c.id)",
+                      "ii", channel, workspace) > 0;
     return channel && number(db,
         "SELECT 1 FROM official_app_installations i JOIN channels c ON c.workspace_id=i.workspace_id "
         "WHERE i.workspace_id=? AND i.app_key=? AND c.id=? AND c.archived IS NULL AND (i.workspace_enabled=1 OR "
@@ -98,7 +102,10 @@ static Json *app_row(const Context *c, const OfficialApp *app)
     bool installed = s && sqlite3_step(s) == SQLITE_ROW;
     bool workspace_enabled = installed && sqlite3_column_int(s, 0);
     sqlite3_finalize(s);
-    bool granted = installed && channel_grant(c, app->key);
+    bool reminders = !strcmp(app->key, "reminders");
+    installed = installed || reminders;
+    bool granted = reminders ? official_app_enabled(c->db, ws, c->channel, app->key)
+                             : installed && channel_grant(c, app->key);
     add_bool(row, "installed", installed);
     add_bool(row, "workspace_enabled", workspace_enabled);
     add_bool(row, "granted", granted);
@@ -255,6 +262,14 @@ static enum AppResult change_app(const Context *c, const official_app_action_inp
     const char *key = (*app)->key;
     const bool is_admin = admin(c);
 
+    if (!strcmp(key, "reminders")) {
+        if (!c->channel || !can_manage(c)) return APP_DENIED;
+        if (!strcmp(action, "disable"))
+            return saved(run_sql(c->db, "INSERT OR IGNORE INTO channel_reminder_disables VALUES(?)", "i", c->channel));
+        if (!strcmp(action, "enable"))
+            return saved(run_sql(c->db, "DELETE FROM channel_reminder_disables WHERE channel_id=?", "i", c->channel));
+        return APP_INVALID;
+    }
     if (!strcmp(action, "request")) {
         if (!can_request(c)) return APP_DENIED;
         if (!available(*app)) return APP_UNAVAILABLE;

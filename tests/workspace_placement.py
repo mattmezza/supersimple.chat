@@ -67,8 +67,8 @@ def run(folder):
             db.execute("INSERT INTO android_signins(id,origin,challenge,expires,workspace_id) "
                        "VALUES(?,'https://app.example.test','challenge',unixepoch()+600,?)",
                        (str(workspace), workspace))
-            db.execute("INSERT INTO official_app_installations(workspace_id,app_key) VALUES(?,'reminders')", (workspace,))
-            db.execute("INSERT INTO official_app_channels(workspace_id,app_key,channel_id) VALUES(?,'reminders',?)",
+            db.execute("INSERT INTO official_app_installations(workspace_id,app_key) VALUES(?,'rss')", (workspace,))
+            db.execute("INSERT INTO official_app_channels(workspace_id,app_key,channel_id) VALUES(?,'rss',?)",
                        (workspace, target))
             reminder = db.execute("INSERT INTO channel_reminders(channel_id,created_by,body,due,repeat,timezone,wall_seconds) "
                                   "SELECT ?,user_id,'Scoped reminder',unixepoch()+600,'','UTC',0 "

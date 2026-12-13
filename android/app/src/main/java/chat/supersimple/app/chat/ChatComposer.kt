@@ -250,7 +250,7 @@ internal fun ChatComposer(
     var formatting by rememberSaveable { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
     var emoji by remember { mutableStateOf(false) }
-    var gifPicker by remember(scope) { mutableStateOf(false) }
+    var gifPicker by remember(scope) { mutableStateOf<String?>(null) }
     var link by remember { mutableStateOf(false) }
     var schedules by remember { mutableStateOf(false) }
     var pickTime by remember { mutableStateOf(false) }
@@ -266,6 +266,12 @@ internal fun ChatComposer(
     val formatContext: (TextFieldValue) -> Unit = {
         draft.field = it
         focus.requestFocus()
+    }
+    LaunchedEffect(scope, state.gifQuery) {
+        if (scope.threadId == 0L && state.gifQuery != null) {
+            gifPicker = state.gifQuery
+            onAction(ChatAction.DismissGifCommand)
+        }
     }
 
     fun addFile(uri: Uri) {
@@ -594,7 +600,7 @@ internal fun ChatComposer(
                 if (state.timeline.gifs && !editing) {
                     ChatIconButton(Icons.Outlined.GifBox, "Add a GIF", {
                         keyboard?.hide()
-                        gifPicker = true
+                        gifPicker = ""
                     }, enabled = state.online && !draft.sending)
                 }
                 Box(Modifier.weight(1f))
@@ -657,8 +663,8 @@ internal fun ChatComposer(
             )
         }
     }
-    if (gifPicker && state.timeline.gifs) {
-        ChatGifPicker(state.workspace?.id ?: 0, scope, { gifPicker = false }, onAction)
+    gifPicker?.let { query ->
+        ChatGifPicker(state.workspace?.id ?: 0, scope, query, { gifPicker = null }, onAction)
     }
     if (emoji) {
         ChatEmojiPicker("Choose emoji", { emoji = false }) {

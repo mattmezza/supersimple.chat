@@ -50,6 +50,7 @@ import java.util.UUID
 internal fun ChatGifPicker(
     workspace: Long,
     scope: ChatScope,
+    initialQuery: String,
     onDismiss: () -> Unit,
     onAction: (ChatAction) -> Unit,
 ) {
@@ -57,7 +58,7 @@ internal fun ChatGifPicker(
     val api = app.api.value
     val path = "/w/$workspace/c/${scope.conversationId}/gifs"
     val focus = remember { FocusRequester() }
-    var query by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf(initialQuery) }
     var loadedQuery by remember { mutableStateOf("") }
     var page by remember { mutableIntStateOf(1) }
     var next by remember { mutableIntStateOf(0) }

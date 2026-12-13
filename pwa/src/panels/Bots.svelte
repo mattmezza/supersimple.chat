@@ -19,7 +19,7 @@
 
 <section class="wide-page bots-page">
   {#if !id}
-    <a href={'/app/' + key + '/settings/apps'} class="profile-directory-link" data-do="workspace-integrations"><Icon name="arrow-left"/> Integrations</a>
+    <a href={'/app/' + key + '/settings/integrations'} class="profile-directory-link" data-do="workspace-integrations"><Icon name="arrow-left"/> Integrations</a>
     <header class="panel-heading"><h1 tabindex="-1">Workspace bots</h1>
       <button type="button" class="primary" data-bot-action="new" onclick={() => action("new")}><Icon name="plus"/> Create bot</button>
     </header>

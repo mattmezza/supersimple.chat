@@ -7,7 +7,7 @@
     "kind": "input",
     "fields": {
       "action": {"type":"text","max":17,"choices":["policy","install","request","approve","deny","uninstall","workspace-enable","workspace-disable","enable","disable","webhook-create","webhook-delete"]},
-      "app": {"type":"text","max":9,"choices":["rss","reminders","polls","gifs","webhooks"],"required":false},
+      "app": {"type":"text","max":9,"choices":["rss","reminders","gifs","webhooks"],"required":false},
       "policy": {"type":"text","max":8,"choices":["approval","members"],"required":false},
       "id": {"type":"i64","min":1,"required":false},
       "name": {"type":"text","max":80,"nonblank":true,"required":false}
@@ -280,7 +280,8 @@
     "fields": {
       "handled": {"type":"bool"},
       "text": {"type":"text","max":32000,"required":false},
-      "receipt": {"type":"text","max":32,"required":false}
+      "receipt": {"type":"text","max":32,"required":false},
+      "gif_query": {"type":"text","max":640,"required":false}
     }
   },
   "channel_action_input": {

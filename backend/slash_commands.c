@@ -43,7 +43,7 @@ bare_response *slash_commands(bare_request *r)
         json_object_put(options);
         options=NULL;
     }
-    if (options) poll_command_option(&c,prefix,options);
+    if (options) klipy_command_option(&c,prefix,options);
     context_close(&c);
     return options ? reply(r,options,200) : problem(r,503,"Commands temporarily unavailable.");
 }
@@ -193,7 +193,7 @@ bare_response *slash_command(bare_request *r)
     Json *records=command_target(&c,command);
     Json *record=json_object_array_get_idx(records,0);
     if (!record && records) {
-        bare_response *official=poll_command(&c,command,body+width);
+        bare_response *official=klipy_command(&c,command,body+width);
         if (!official) official=official_automation_command(&c,command,body+width);
         if (official) {
             json_object_put(records);

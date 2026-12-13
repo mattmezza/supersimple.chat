@@ -34,7 +34,7 @@ The GIF app shows **Requires setup** until the server has a Klipy key. Klipy req
 
 1. Put the key in a private file readable by the Chat service account. For Docker, mount the file read-only and give UID 65532 read access.
 2. Set `SSC_KLIPY_API_KEY_FILE` to the file’s path in the Chat service environment and restart. If the deployment already injects secrets through environment variables, `SSC_KLIPY_API_KEY` also works.
-3. In **Apps**, install **GIFs** and enable it in a channel or across the workspace. The GIF picker opens from the web or Android composer.
+3. In **Apps**, install **GIFs** and enable it in a channel or across the workspace. Enter `/gif` or `/gif` followed by a search in the web or Android composer.
 
 ## Attachment storage
 

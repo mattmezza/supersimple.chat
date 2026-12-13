@@ -19,7 +19,7 @@ static bool snapshot_schema_supported(sqlite3 *db)
     static const char *const tables[]={
         "account_mail_requests", "account_tokens", "activity", "android_signins", "audit", "bare_jobs", "bare_migrations", "bare_schedules", "bare_webhook_deliveries", "blob_gc", "bot_channels",
         "bots", "channel_bookmarks", "channel_feed_entries", "channel_feeds", "channel_members", "channel_reads",
-        "channel_reminders", "channels", "conversation_mutes", "digest_due",
+        "channel_reminder_disables", "channel_reminders", "channels", "conversation_mutes", "digest_due",
         "files", "group_channels", "group_members", "hidden_dms", "hook_receipts", "integrations", "invitation_mail_links", "invitations",
         "link_cards", "link_gc", "live_user_versions", "live_workspace_versions", "meeting_remote_closures", "members", "message_links",
         "message_search", "messages", "official_app_channels", "official_app_installations", "official_app_requests",

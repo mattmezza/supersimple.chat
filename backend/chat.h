@@ -120,7 +120,7 @@ const char *person_alternate(Json *, bool);
     CHAT_USER_NAME("u2",preference) " person FROM channel_members x JOIN workspace_people u2 ON u2.id=x.user_id " \
     "AND u2.workspace_id=" channel ".workspace_id WHERE x.channel_id=" channel ".id AND x.user_id<>" actor \
     " ORDER BY x.user_id LIMIT 8)), 'Group message') WHEN " channel ".kind='dm' THEN " \
-    "coalesce(" peer_name ",'Direct message') ELSE " channel ".name END"
+    "coalesce(" peer_name ",iif(" channel ".reminder_owner,'Personal reminders','Direct message')) ELSE " channel ".name END"
 void workspace_url_key(sqlite3 *, Id, char [11]);
 bool channel_access(sqlite3 *, Id, Id, Id *, const char **);
 bool channel_joined(sqlite3 *, Id, Id);
@@ -203,6 +203,7 @@ void message_markup(Buffer *,const char *,const Context *,bool);
 void profile_markup(Buffer *,const char *,const Context *,bool);
 bool markup_fence(const char *, const char *, size_t *);
 bool activity_message(sqlite3 *, Id, Id, bool);
+bool activity_message_as(sqlite3 *, Id, Id, bool, Id actor);
 Id activity_count(sqlite3 *, Id);
 Id digest_activity_count(sqlite3 *, Id user, Id workspace, bool all);
 Id activity_latest(sqlite3 *, Id);
@@ -230,8 +231,8 @@ bare_response *official_apps(bare_request *);
 bare_response *official_automation_config(bare_request *);
 bool official_automation_commands(const Context *, const char *prefix, Json *options);
 bare_response *official_automation_command(Context *, const char *command, const char *arguments);
-void poll_command_option(const Context *, const char *prefix, Json *options);
-bare_response *poll_command(Context *, const char *command, const char *arguments);
+void klipy_command_option(const Context *, const char *prefix, Json *options);
+bare_response *klipy_command(Context *, const char *command, const char *arguments);
 bool klipy_available(void);
 bare_response *klipy_gifs(bare_request *);
 bare_response *klipy_send(bare_request *);

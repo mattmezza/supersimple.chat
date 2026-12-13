@@ -23,6 +23,7 @@ async function freePort() {
 const port=await freePort();
 const base=`http://127.0.0.1:${port}`;
 env.BARE_LISTEN=`127.0.0.1:${port}`;
+env.SSC_KLIPY_API_KEY='browser-fixture-key';
 const defaultVideocalls=resolve('build/videocalls-v020/videocalls-linux-'+(process.arch==='arm64'?'arm64':'amd64'));
 const videocalls=process.env.SSC_TEST_VIDEOCALLS || (existsSync(defaultVideocalls) && defaultVideocalls);
 let callServer, controlProxy, callServerLog='';
@@ -2628,18 +2629,29 @@ with sqlite3.connect(sys.argv[1]) as db:
     await dot.waitFor({state:'hidden',...timeout});
 
     await owner.goto(base+secondHome+`/apps?channel=${secondGeneral}`);
-    const pollApp=owner.locator('[data-app="polls"]');
-    await pollApp.getByRole('button',{name:'Install and enable',exact:true}).click();
-    await pollApp.getByText('Enabled in this channel',{exact:true}).waitFor(timeout);
+    await owner.locator('[data-app="reminders"]').getByText('Enabled in this channel',{exact:true}).waitFor(timeout);
+    assert.equal(await owner.locator('[data-app="polls"]').count(),0);
+    const gifApp=owner.locator('[data-app="gifs"]');
+    await gifApp.getByRole('button',{name:'Install and enable',exact:true}).click();
+    await gifApp.getByText('Enabled in this channel',{exact:true}).waitFor(timeout);
     await owner.getByRole('button',{name:'Back to channel',exact:true}).click();
-    await post(owner,'/poll "Which day works?" "Monday" "Tuesday"');
-    const poll=owner.locator('#timeline article[data-message]').filter({hasText:'Which day works?'});
-    const option=poll.locator('button[data-poll-option]').first();
-    await option.getByText('0',{exact:true}).waitFor(timeout);
-    await option.click();
-    await option.getByText('1',{exact:true}).waitFor(timeout);
-    await option.click();
-    await option.getByText('0',{exact:true}).waitFor(timeout);
+    await owner.route('**/gifs?*',route=>route.fulfill({json:{items:[],next:0}}));
+    const gifRequest=owner.waitForRequest(request=>new URL(request.url()).searchParams.get('q')==='nice work' &&
+        new URL(request.url()).pathname.endsWith('/gifs'));
+    await post(owner,'/gif nice work');
+    await gifRequest;
+    const gifPicker=owner.getByRole('dialog',{name:'GIF picker'});
+    assert.equal(await gifPicker.getByRole('searchbox').inputValue(),'nice work');
+    await gifPicker.getByRole('button',{name:'Close GIF picker'}).click();
+    await post(owner,"/remind me about Anton's msg tomorrow");
+    await owner.locator('#command-reply').getByText('09:00',{exact:false}).waitFor(timeout);
+    await owner.goto(base+secondHome+'/settings/apps');
+    await owner.locator('[data-app="reminders"]').getByText('Enabled by default',{exact:true}).waitFor(timeout);
+    assert.equal(await owner.getByRole('button',{name:'Add integration',exact:true}).count(),0);
+    await owner.getByRole('button',{name:'Integrations',exact:true}).click();
+    await owner.waitForURL('**/settings/integrations');
+    await owner.getByRole('button',{name:'Add integration',exact:true}).waitFor(timeout);
+    assert.equal(await owner.locator('[data-app="reminders"]').count(),0);
 
     assert.deepEqual(errors,[]);
     console.log('Browser workflows passed');

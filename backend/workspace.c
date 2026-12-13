@@ -912,7 +912,7 @@ bare_response *insights(bare_request *r)
             "WHERE w.id=?", "i", ws));
 #ifdef APP_HTML
         const char *tab = query(r, "tab");
-        if ((!fragment && !ui_data) || !*tab || !strcmp(tab, "apps"))
+        if ((!fragment && !ui_data) || !*tab || !strcmp(tab, "integrations"))
 #endif
         add(out, "integrations",
             rows(c.db,

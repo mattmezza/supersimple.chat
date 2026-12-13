@@ -149,6 +149,33 @@ static bool gif_scope(const Context *c)
         official_app_enabled(c->db,c->workspace,c->channel,"gifs");
 }
 
+void klipy_command_option(const Context *c, const char *prefix, Json *options)
+{
+    size_t count=json_object_array_length(options);
+    if (count>=12 || strncmp("/gif",prefix,strlen(prefix)) || !klipy_available() || !gif_scope(c)) return;
+    for (size_t i=0;i<count;i++)
+        if (!strcmp(str(json_object_array_get_idx(options,i),"command"),"/gif")) return;
+    Json *option=json_object_new_object();
+    add_text(option,"command","/gif");
+    add_text(option,"name","GIFs");
+    add_text(option,"hint","search Klipy for a GIF");
+    json_object_array_add(options,option);
+}
+
+bare_response *klipy_command(Context *c, const char *command, const char *arguments)
+{
+    if (strcmp(command,"/gif")) return NULL;
+    Json *out=json_object_new_object();
+    add(out,"handled",json_object_new_boolean(true));
+    if (!klipy_available()) add_text(out,"text","GIFs require Klipy setup on this server.");
+    else if (!gif_scope(c)) add_text(out,"text","Open Apps to enable GIFs in this channel or workspace.");
+    else if (strlen(arguments)>QUERY_LIMIT || strpbrk(arguments,"\r\n\t"))
+        add_text(out,"text","Enter a short search after /gif.");
+    else add_text(out,"gif_query",arguments);
+    context_close(c);
+    return reply(c->req,out,200);
+}
+
 static Json *rendition(Json *file, const char *const sizes[], size_t count, const char *format)
 {
     for (size_t i=0;i<count;i++) {

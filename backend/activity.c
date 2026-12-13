@@ -291,13 +291,18 @@ static bool mention_text(sqlite3 *db, Id ws, Id channel, Id actor, Id message, c
 
 bool activity_message(sqlite3 *db, Id ws, Id message, bool edited)
 {
+    return activity_message_as(db,ws,message,edited,0);
+}
+
+bool activity_message_as(sqlite3 *db, Id ws, Id message, bool edited, Id sender)
+{
     sqlite3_stmt *s = sql(db,"SELECT m.channel_id,coalesce(m.user_id,0),m.body,coalesce(m.thread_id,0),c.kind "
         "FROM messages m JOIN channels c ON c.id=m.channel_id WHERE m.id=?","i",message);
     if (!s || sqlite3_step(s)!=SQLITE_ROW) {
         sqlite3_finalize(s);
         return false;
     }
-    Id channel=sqlite3_column_int64(s,0), actor=sqlite3_column_int64(s,1), thread=sqlite3_column_int64(s,3);
+    Id channel=sqlite3_column_int64(s,0), actor=sender ? sender : sqlite3_column_int64(s,1), thread=sqlite3_column_int64(s,3);
     char *body=strdup(col(s,2));
     bool dm=!strcmp(col(s,4),"dm");
     sqlite3_finalize(s);
@@ -337,7 +342,8 @@ static Json *read_activity(sqlite3 *db, Id user, Id workspace, Id before, Id aft
     buf(&sqlbuf,"SELECT a.id,a.message_id,a.reason,a.created,a.read_at,c.workspace_id,c.id channel_id,"
         "coalesce(msg.thread_id,0) thread_id,coalesce(msg.original_author,"
             CHAT_SCOPED_NAME("u","author_profile","p.show_display") ",'Super Simple Chat') author,"
-        "CASE WHEN ?8 AND (%s) THEN 'Group message' WHEN c.kind='dm' THEN 'Direct message' ELSE '#'||c.name END conversation,"
+        "CASE WHEN c.reminder_owner IS NOT NULL THEN 'Personal reminders' WHEN ?8 AND (%s) THEN 'Group message' "
+        "WHEN c.kind='dm' THEN 'Direct message' ELSE '#'||c.name END conversation,"
         "(SELECT name FROM workspaces WHERE id=c.workspace_id) workspace,"
         "(SELECT url_key FROM workspaces WHERE id=c.workspace_id) workspace_key,c.kind,c.name slug,"
         "substr(msg.body,1,240) preview,u.id avatar_user,coalesce(author_profile.avatar_version,u.avatar_version) avatar_version,author_profile.workspace_id profile_ws,u.color,coalesce(author_profile.initials,u.initials) initials,m.role viewer_role,"

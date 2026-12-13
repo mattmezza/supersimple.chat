@@ -430,7 +430,7 @@ export function createPanels(ui) {
         const result = await save("integration", { kind, name: fields.get("name"),
           channel: +fields.get("channel"), endpoint: fields.get("endpoint"), command: fields.get("command"),
           command_hint: fields.get("command_hint") });
-        await settings("apps");
+        await settings("integrations");
         if (kind === "inbound") secret("Integration created", "Send a JSON message to this URL. Copy it now so you can configure your app.",
           "Incoming webhook URL", `${location.origin}/hooks/slack/${result.token}`);
         else secret("Integration created", kind.startsWith("slack-")
@@ -440,7 +440,7 @@ export function createPanels(ui) {
       }),
       "integration-toggle": async app => {
         await save("integration-toggle", { id: app.id, enabled: !app.enabled });
-        await settings("apps");
+        await settings("integrations");
       },
       appearance: async fields => {
         await save("appearance", Object.fromEntries(fields));
@@ -624,7 +624,7 @@ export function createPanels(ui) {
       },
       analytics: () => analytics(), "channel-analytics": () => analytics("channel"),
       preferences: () => preferences(), status: () => preferences("status"), settings: () => settings(),
-      "workspace-integrations": () => settings("apps"), bots: () => bots(),
+      "workspace-integrations": () => settings("integrations"), bots: () => bots(),
       apps: () => apps(), "channel-apps": () => apps(getChannel().id),
       "new-workspace": () => {
         const base = workspacePath();
