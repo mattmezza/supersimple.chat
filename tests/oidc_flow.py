@@ -2,6 +2,7 @@
 import argparse
 import base64
 from contextlib import ExitStack
+import hashlib
 from html.parser import HTMLParser
 from http.cookiejar import CookieJar
 import json
@@ -208,26 +209,28 @@ http {{
     guest=browser()
     with guest.open(base+invite["url"],timeout=8) as response:
         sso_link=re.search(rb'href="(/oauth2/start\?rd=%2Fauth%2Fsso%3Finvitation%3D[a-f0-9]{32})"',response.read())[1].decode()
-    with guest.open(base+sso_link,timeout=8) as response:
-        form_url=response.geturl()
-        assert form_url.startswith(issuer+"/"),form_url
-        parser=DexLogin()
-        parser.feed(response.read().decode())
-    target,fields=parser.fields
-    fields.update(login=email,password=password)
-    try:
-        with guest.open(request.Request(parse.urljoin(form_url,target),data=parse.urlencode(fields).encode()),timeout=10) as response:
-            page=response.read()
-            destination=response.geturl()
-    except error.HTTPError as failure:
-        raise AssertionError((parse.urlsplit(failure.url).path,failure.code,failure.read()[:400])) from failure
-    if destination.startswith(issuer+"/approval"):
-        parser=DexLogin()
-        parser.feed(page.decode())
-        target,fields=parser.fields
-        with guest.open(request.Request(parse.urljoin(destination,target),data=parse.urlencode(fields).encode()),timeout=10) as response:
-            page=response.read()
-            destination=response.geturl()
+
+    def follow_provider(client, link):
+        next_request=base+link
+        for _ in range(3):
+            try:
+                with client.open(next_request,timeout=10) as response:
+                    destination=response.geturl()
+                    page=response.read()
+            except error.HTTPError as failure:
+                raise AssertionError((parse.urlsplit(failure.url).path,failure.code)) from failure
+            if not destination.startswith(issuer+"/"):
+                return destination,page
+            form=DexLogin()
+            form.feed(page.decode())
+            assert form.fields is not None,parse.urlsplit(destination).path
+            target,fields=form.fields
+            if "login" in fields:
+                fields.update(login=email,password=password)
+            next_request=request.Request(parse.urljoin(destination,target),data=parse.urlencode(fields).encode())
+        raise AssertionError("Dex did not complete authentication")
+
+    destination,page=follow_provider(guest,sso_link)
     assert destination.startswith(base+"/app/"+workspace["url_key"]), (
         destination,re.search(rb"<title>(.*?)</title>",page,re.S))
     assert b"csrf-token" in page
@@ -237,4 +240,22 @@ http {{
     with sqlite3.connect(env["BARE_DB"]) as database:
         stored=database.execute("SELECT issuer,subject FROM users WHERE email=?",(email,)).fetchone()
         assert stored[0]==env["CHAT_SSO_ISSUER"] and stored[1] and stored[1] != email,stored
-    print("OIDC authorization-code login passed with Dex, OAuth2 Proxy and " + ("Nginx with Google config" if google else "Caddy"))
+
+    native,confirmation_browser=browser(),browser()
+    verifier=secrets.token_urlsafe(32)
+    challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    sign_in=post(native,"/auth/android/start",{"challenge":challenge})
+    destination,page=follow_provider(confirmation_browser,sign_in["browser"])
+    assert destination == base+"/auth/sso?android="+sign_in["request"]
+    assert b"Confirm Android sign-in" in page and email.encode() in page
+    nonce=re.search(rb'name="nonce" value="([a-f0-9]{64})"',page)[1]
+    approval=request.Request(destination,data=parse.urlencode({"nonce":nonce.decode()}).encode(),headers={"Origin":base})
+    with confirmation_browser.open(approval,timeout=8) as response:
+        assert not any(cookie.startswith("chat=") for cookie in response.headers.get_all("Set-Cookie",[]))
+        page=response.read()
+    code=re.search(rb"&amp;code=([a-f0-9]{64})",page)[1].decode()
+    post(native,"/auth/android/exchange",{"request":sign_in["request"],"code":code,"verifier":verifier})
+    with native.open(base+"/state",timeout=8) as response:
+        assert json.load(response)["me"]["id"]==identity["me"]["id"]
+
+    print("Browser and Android OIDC login passed with Dex, OAuth2 Proxy and " + ("Nginx with Google config" if google else "Caddy"))
