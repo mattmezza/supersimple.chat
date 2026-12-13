@@ -276,6 +276,7 @@ Choose **Snooze notifications** in Activity to pause push notifications and emai
 | --- | --- |
 | `SSC_VAPID_KEY_FILE` | Path to a persistent P-256 private key in PEM format, readable only by the Super Simple Chat service |
 | `SSC_PUSH_SUBJECT` | Contact URI for your push sender, such as `mailto:admin@example.com` |
+| `SSC_UNIFIED_PUSH_ORIGINS` | Exact public HTTPS origins of supported Android push distributors, separated by commas |
 | `SSC_SMTP_URL` | `smtps://smtp.example.com:465` or `smtp://smtp.example.com:587` with mandatory STARTTLS |
 | `SSC_MAIL_FROM` | Sender address accepted by your SMTP relay, such as `chat@example.com` |
 | `SSC_SMTP_USER`, `SSC_SMTP_PASSWORD` | SMTP credentials when required |
@@ -288,7 +289,9 @@ Choose **Snooze notifications** in Activity to pause push notifications and emai
 
 Keep the key stable across restarts. In Docker, mount it read-only at the configured path and give UID 65532 read access. On a systemd install, set the values in the existing Super Simple Chat environment file and restart the service. For public deployments, set the HTTPS `BARE_ORIGIN` so email links open the right site.
 
-From **Preferences → Notifications**, enable push on each device. On iOS and iPadOS, add Super Simple Chat to the Home Screen first. Super Simple Chat batches unread activity, waits briefly before sending, and delivers at most one push per device per 90 seconds after successful delivery. New Super Simple Chat activity replaces the previous system notification. Browser settings and device Focus modes still apply. [Apple’s Home Screen Web Push requirements](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)
+From **Preferences → Notifications**, enable Web Push in each browser. On iOS and iPadOS, add Super Simple Chat to the Home Screen first. Super Simple Chat batches unread browser activity, waits briefly before sending, and delivers at most one push per device per 90 seconds after successful delivery. New activity replaces the previous system notification. Browser settings and device Focus modes still apply. [Apple’s Home Screen Web Push requirements](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)
+
+The Android app uses an installed UnifiedPush distributor for prompt activity and incoming direct-message call alerts. Set the distributor origins on the server, then enable **Android notifications** in the app's Preferences. [Android push setup](docs/guides/identity-notifications.md#android-push)
 
 The daily digest is enabled by default when SMTP is configured. It sends when there is unread activity, at the selected local time and IANA timezone. The default is 09:00 in the detected timezone, falling back to UTC. Messages contain a themed HTML version and a plain-text alternative. Disable the digest or pause delivery in **Preferences → Notifications**.
 
