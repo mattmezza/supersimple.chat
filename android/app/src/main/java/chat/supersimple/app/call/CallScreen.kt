@@ -63,7 +63,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -82,7 +81,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import chat.supersimple.app.data.ChatApi
 import com.github.mattmezza.videocalls.android.CallStatus
@@ -105,10 +103,8 @@ fun CallOverlay(
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     val initialPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        val current = controller.state.value.request ?: return@rememberLauncherForActivityResult
-        controller.connect(current,
-            controller.preferredMicrophone() && context.permitted(Manifest.permission.RECORD_AUDIO),
-            current.video && controller.preferredCamera() && context.permitted(Manifest.permission.CAMERA))
+        controller.permissionsResult(context.permitted(Manifest.permission.RECORD_AUDIO),
+            context.permitted(Manifest.permission.CAMERA))
     }
     LaunchedEffect(request, view.awaitingPermission) {
         if (request == null || !view.awaitingPermission) return@LaunchedEffect
@@ -119,11 +115,7 @@ fun CallOverlay(
             if (useCamera && !context.permitted(Manifest.permission.CAMERA)) add(Manifest.permission.CAMERA)
         }
         if (missing.isEmpty()) controller.connect(request, useMic, useCamera)
-        else initialPermissions.launch(missing.toTypedArray())
-    }
-    LifecycleStartEffect(controller) {
-        controller.foreground(true)
-        onStopOrDispose { controller.foreground(false) }
+        else if (controller.requestPermissions(request)) initialPermissions.launch(missing.toTypedArray())
     }
     LaunchedEffect(view.media.participants, view.minimized, view.foreground) {
         controller.setTiles(view.media.participants.filter { it.camera && it.id != view.self }.map {
@@ -444,10 +436,13 @@ fun IncomingCallOverlay(
     sound: String = "orbit",
 ) {
     val view by controller.state.collectAsStateWithLifecycle()
-    val dismissed = remember(api, workspace) { mutableStateMapOf<String, Long>() }
+    val dismissed by controller.ignoredIncoming.collectAsStateWithLifecycle()
     var now by remember { mutableStateOf(System.currentTimeMillis() / 1000) }
     var declining by remember { mutableStateOf(false) }
-    val incoming = entries.objects().firstOrNull { it.optLong("expires") > now && !dismissed.containsKey(it.optString("room")) }
+    fun key(room: String) = "${api.origin}/$workspace/$room"
+    val incoming = entries.objects().firstOrNull {
+        it.optLong("expires") > now && !dismissed.containsKey(key(it.optString("room")))
+    }
     LaunchedEffect(entries, incoming) {
         if (incoming != null) {
             delay((incoming.optLong("expires") * 1000 - System.currentTimeMillis()).coerceAtLeast(1))
@@ -470,7 +465,7 @@ fun IncomingCallOverlay(
         }.getOrNull()
         onDispose { ringtone?.stop() }
     }
-    fun dismiss() { dismissed[room] = incoming.getLong("expires") }
+    fun dismiss() = controller.ignoreIncoming(key(room), incoming.getLong("expires"))
     AlertDialog(onDismissRequest = { if (!declining) dismiss() },
         icon = { Icon(if (video) Icons.Outlined.Videocam else Icons.Outlined.Call, null) },
         title = { Text(if (video) "Incoming video call" else "Incoming voice call") }, text = { Text(caller) },

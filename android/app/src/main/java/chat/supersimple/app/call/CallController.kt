@@ -1,12 +1,15 @@
 package chat.supersimple.app.call
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
+import androidx.core.content.ContextCompat
 import chat.supersimple.app.data.ChatApi
 import chat.supersimple.app.data.ChatApiException
 import com.github.mattmezza.videocalls.android.CallStatus
@@ -33,6 +36,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
 
 class CallRequest(
     val api: ChatApi,
@@ -78,6 +82,12 @@ class CallController(context: Context, private val scope: CoroutineScope) {
     private var cursor = 0L
     private var departure: Job? = null
     private val annotations = Mutex()
+    private var callInstance: String? = null
+    private var permissionRequest: CallRequest? = null
+    private var resumeCamera = false
+    private var backgroundAudio = false
+    private val ignored = MutableStateFlow<Map<String, Long>>(emptyMap())
+    internal val ignoredIncoming = ignored.asStateFlow()
 
     fun open(request: CallRequest) {
         val current = state.value
@@ -96,9 +106,24 @@ class CallController(context: Context, private val scope: CoroutineScope) {
     internal fun preferredMicrophone(): Boolean = preferences.getBoolean("microphone", true)
     internal fun preferredCamera(): Boolean = preferences.getBoolean("camera", true)
 
+    internal fun requestPermissions(request: CallRequest): Boolean {
+        if (state.value.request !== request || permissionRequest != null) return false
+        permissionRequest = request
+        return true
+    }
+
+    internal fun permissionsResult(microphone: Boolean, camera: Boolean) {
+        val request = permissionRequest ?: return
+        permissionRequest = null
+        val useCamera = request.video && preferredCamera() && camera
+        connect(request, preferredMicrophone() && microphone, useCamera)
+    }
+
     internal fun connect(request: CallRequest, microphone: Boolean, camera: Boolean) {
         if (state.value.request !== request || job != null) return
         update { copy(awaitingPermission = false) }
+        callInstance = UUID.randomUUID().toString()
+        keepAudio(microphone)
         job = scope.launch {
             var room = request.room
             try {
@@ -115,6 +140,8 @@ class CallController(context: Context, private val scope: CoroutineScope) {
                 val thread = info.optLong("thread").takeIf { it > 0 }
                 update { copy(video = video, thread = thread, canEnd = info.optBoolean("can_end"),
                     recordingsAvailable = info.optBoolean("recordings")) }
+                val visible = state.value.foreground
+                resumeCamera = !visible && video && camera
                 val engine = VideocallsRoom(app, request.api.origin, {
                     val admission = try {
                         request.api.post(request.path + "join", roomBody(roomId))
@@ -127,7 +154,7 @@ class CallController(context: Context, private val scope: CoroutineScope) {
                     admitted = true
                     update { copy(self = admission.optString("participant"), canEnd = admission.optBoolean("can_end")) }
                     JoinCredentials.fromJson(admission)
-                }, microphone, video && camera)
+                }, microphone && (visible || backgroundAudio), visible && video && camera)
                 route = CallAudio(app, video)
                 update { copy(engine = engine) }
                 engine.start()
@@ -138,6 +165,7 @@ class CallController(context: Context, private val scope: CoroutineScope) {
                             if (roomEvents == null) roomEvents = scope.launch { watchRoom(request, roomId) }
                         }
                         CallStatus.LEFT -> finish(media.error, notifyServer = !media.replaced)
+                        CallStatus.FAILED -> CallProgressService.stop(app, callInstance)
                         else -> Unit
                     }
                 }
@@ -151,6 +179,7 @@ class CallController(context: Context, private val scope: CoroutineScope) {
 
     internal fun microphone(enabled: Boolean) {
         val current = state.value.engine ?: return
+        if (enabled) keepAudio(true)
         current.setMicrophone(enabled)
         if (current.state.value.microphone == enabled) {
             preferences.edit().putBoolean("microphone", enabled).apply()
@@ -170,9 +199,30 @@ class CallController(context: Context, private val scope: CoroutineScope) {
     internal fun routes(): List<AudioRoute> = route?.routes().orEmpty()
     internal fun selectRoute(id: Int) = route?.select(id)
 
+    private fun keepAudio(microphone: Boolean) {
+        val current = state.value
+        val instance = callInstance ?: return
+        if (!current.foreground) return
+        val canRecord = microphone && ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        backgroundAudio = CallProgressService.update(app, instance, current.request?.title ?: "Super Simple Chat", canRecord, ::leave)
+    }
+
     internal fun foreground(visible: Boolean) {
+        if (state.value.foreground == visible) return
         update { copy(foreground = visible) }
-        if (!visible) state.value.engine?.setVisibleTiles(emptyList(), hidden = true)
+        val current = state.value.engine ?: return
+        if (visible) {
+            if (resumeCamera && ContextCompat.checkSelfPermission(app, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                current.setCamera(true)
+            }
+            resumeCamera = false
+        } else {
+            current.setVisibleTiles(emptyList(), hidden = true)
+            resumeCamera = current.state.value.localCamera != null
+            if (resumeCamera) current.setCamera(false)
+            if (!backgroundAudio) current.setMicrophone(false)
+        }
     }
 
     internal fun setTiles(tiles: List<CameraTile>) {
@@ -181,11 +231,21 @@ class CallController(context: Context, private val scope: CoroutineScope) {
         current.engine?.setVisibleTiles(shown, hidden = !current.foreground)
     }
 
+    fun returnToCall() = minimize(false)
+
     internal fun minimize(minimized: Boolean) = update { copy(minimized = minimized) }
     internal fun clearMessage() = update { copy(message = null) }
 
     fun leave() = finish()
-    fun reset() = finish()
+    fun reset() {
+        finish()
+        ignored.value = emptyMap()
+    }
+
+    internal fun ignoreIncoming(key: String, expires: Long) {
+        val now = System.currentTimeMillis() / 1_000L
+        ignored.value = ignored.value.filterValues { it > now } + (key to expires)
+    }
 
     internal fun retry() {
         val current = state.value
@@ -337,6 +397,11 @@ class CallController(context: Context, private val scope: CoroutineScope) {
         val room = current.room
         val shouldLeave = admitted && notifyServer && request != null && room != null
         admitted = false
+        permissionRequest = null
+        resumeCamera = false
+        backgroundAudio = false
+        CallProgressService.stop(app, callInstance)
+        callInstance = null
         cursor = 0
         roomEvents?.cancel()
         roomEvents = null
