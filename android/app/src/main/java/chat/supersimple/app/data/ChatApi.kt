@@ -43,7 +43,7 @@ class ChatApi internal constructor(
     val client: OkHttpClient = Http.newBuilder().cookieJar(cookieJar).build()
     val origin: String = server.toString().removeSuffix("/")
     val hasSession: Boolean get() = cookieJar.loadForRequest(server).isNotEmpty()
-    private var csrf: String? = null
+    @Volatile private var csrf: String? = null
 
     fun url(path: String): String = resolve(path).toString()
 
@@ -58,15 +58,22 @@ class ChatApi internal constructor(
             ?: throw IOException("The server returned an unexpected response.")
 
     suspend fun authenticate(intent: String, data: JSONObject = JSONObject()): String? =
+        authenticateAt("/authenticate/$intent", data)
+
+    internal suspend fun startNativeSso(data: JSONObject): JSONObject =
+        json("/auth/android/start", data.toString().toRequestBody(JsonType)) as? JSONObject
+            ?: throw IOException("The server returned an unexpected sign-in response.")
+
+    internal suspend fun exchangeNativeSso(data: JSONObject): String? = authenticateAt("/auth/android/exchange", data)
+
+    private suspend fun authenticateAt(path: String, data: JSONObject): String? =
         withContext(Dispatchers.IO) {
-        request(
-            "/authenticate/$intent", data.toString().toRequestBody(JsonType), signed = false,
-        ).await().use { response ->
-            check(response)
-            csrf = null
-            response.header("X-Chat-Joined")
+            request(path, data.toString().toRequestBody(JsonType), signed = false).await().use { response ->
+                check(response)
+                csrf = null
+                response.header("X-Chat-Joined")
+            }
         }
-    }
 
     suspend fun signOut() {
         try {
@@ -218,6 +225,7 @@ class ChatApi internal constructor(
         val JsonType = "application/json".toMediaType()
         val CsrfPattern = Regex("""<meta\s+name="csrf-token"\s+content="([a-f0-9]{64})"""")
         val Http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+            .retryOnConnectionFailure(false)
             .connectTimeout(12, TimeUnit.SECONDS).readTimeout(35, TimeUnit.SECONDS)
             .writeTimeout(45, TimeUnit.SECONDS).build()
     }

@@ -369,6 +369,71 @@ def moderation(owner, member, ws, database, bot, outsider):
     member.call(base+"/insights/audit",code=403)
 
 
+def android_sso_flow(base, database, headers, account_id):
+    # RFC 7636 Appendix B's S256 verifier and challenge.
+    verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+    challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    native, browser = Client(base), Client(base)
+    start = "/auth/android/start"
+    exchange = "/auth/android/exchange"
+    native.call(start, {"challenge": challenge}, headers={"Origin": "https://other.example.test"}, origin=False, code=403)
+    native.call(start, {"challenge": "bad"}, code=422)
+
+    def begin():
+        attempt = native.call(start, {"challenge": challenge})
+        identifier = attempt["request"]
+        assert re.fullmatch(r"[a-f0-9]{64}", identifier)
+        callback = "/auth/sso?android=" + identifier
+        assert parse.parse_qs(parse.urlsplit(attempt["browser"]).query) == {"rd": [callback]}
+        return identifier, callback
+
+    def confirm(path, claims):
+        page = browser.call(path, headers=claims)
+        assert b"Confirm Android sign-in" in page and b"Continue in Android" in page
+        assert claims["X-Chat-SSO-Email"].encode() in page
+        assert b"chat.supersimple.app://" not in page
+        return re.search(rb'name="nonce" value="([a-f0-9]{64})"', page)[1].decode()
+
+    def approve(path, nonce, claims, **options):
+        return browser.call(path, parse.urlencode({"nonce": nonce}).encode(), mime="application/x-www-form-urlencoded",
+                            headers=claims, **options)
+
+    attempt, callback = begin()
+    before_confirmation = {"request": attempt, "code": "1" * 64, "verifier": verifier}
+    native.call(exchange, before_confirmation, code=403)
+    browser.call(callback, code=401)
+    nonce = confirm(callback, headers)
+    other, other_path = begin()
+    other_nonce = confirm(other_path, headers)
+    approve(callback, other_nonce, headers, code=403)
+    approve(callback, nonce, dict(headers, **{"X-Chat-SSO-Subject": "different-account"}), code=403)
+    approve(callback, nonce, dict(headers, Origin="https://other.example.test"), origin=False, code=403)
+    page = approve(callback, nonce, headers)
+    code = re.search(rb'chat.supersimple.app://auth/callback\?request=' + attempt.encode() + rb'&amp;code=([a-f0-9]{64})', page)[1].decode()
+    assert verifier.encode() not in page and b"Open Super Simple Chat" in page
+    approve(callback, nonce, headers, code=403)
+    browser.call("/state", code=401)
+    native.call(exchange, {"request": other, "code": code, "verifier": verifier}, code=403)
+    native.call(exchange, {"request": attempt, "code": code, "verifier": "a" * 43}, code=403)
+    native.call(exchange, {"request": attempt, "code": code, "verifier": verifier}, origin=False, code=403)
+    native.call(exchange, {"request": attempt, "code": code, "verifier": verifier})
+    assert native.call("/state")["me"]["id"] == account_id
+    Client(base).call(exchange, {"request": attempt, "code": code, "verifier": verifier}, code=403)
+
+    expiring, expired_path = begin()
+    expired_nonce = confirm(expired_path, headers)
+    with sqlite3.connect(database) as conn:
+        conn.execute("UPDATE android_signins SET expires=unixepoch()-1 WHERE id=?", (expiring,))
+    approve(expired_path, expired_nonce, headers, code=403)
+
+    _, link_user = begin()
+    linked_email = dict(headers, **{"X-Chat-SSO-Email": "owner@example.test", "X-Chat-SSO-Subject": "not-linked"})
+    link_nonce = confirm(link_user, linked_email)
+    approve(link_user, link_nonce, linked_email, code=403)
+    with sqlite3.connect(database) as conn:
+        assert conn.execute("SELECT issuer FROM users WHERE email='owner@example.test'").fetchone() == (None,)
+
+
 def run(base, database):
     owner, member, guest, sso, outsider = (Client(base) for _ in range(5))
     assert owner.call("/health/ready") == {"status":"ready"}
@@ -709,6 +774,7 @@ def run(base, database):
     sso.session()
     sso_id=sso.call("/state")["me"]["id"]
     assert sso.call("/state")["me"]["email"]=="sso@example.test"
+    android_sso_flow(base, database, headers, sso_id)
     owner_id=root["me"]["id"]
     group_dm=member.settings(ws,"dm",{"users":[owner_id,sso_id]})["id"]
     assert owner.settings(ws,"dm",{"users":[sso_id,mid]})["id"]==group_dm

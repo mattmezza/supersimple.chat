@@ -50,6 +50,12 @@ Use the Caddy configuration and OAuth2 Proxy example together. Run the example w
 
 If you installed the Google broker example before v0.7.7, update its YAML and restart the OAuth2 Proxy container. The updated config forwards the stable subject and verified email separately. Then retry using the invitation link.
 
+### Sign in from Android
+
+Update the server and apply its migrations to enable Android single sign-on. The app opens your server’s usual Google or OIDC sign-in in the browser. Confirm the account there, then tap **Open Super Simple Chat** to return to the app. Servers without Android sign-in can still open the browser sign-in page. Use email and password in the Android app if your server offers that option.
+
+Use the same `BARE_ORIGIN` users enter in the app. The standard Caddy and Nginx broker routes also handle the Android confirmation. Keep the provider callback at `/oauth2/callback` and allow authenticated GET and POST requests to `/auth/sso`. New accounts still need an invitation or signup rule. An existing email and password account uses its current sign-in method until its identity provider is linked through the web sign-in.
+
 ## Notifications
 
 Activity works in the default install. Push and email require server configuration. `@all` targets conversation members. `@here` targets members currently online. In conversations with more than 100 members, only workspace admins and conversation managers notify everyone with them. Person and group mentions respect the recipient’s access to the conversation. Members can follow threads or snooze push and email from Activity. Snoozing leaves Activity unread counts available.

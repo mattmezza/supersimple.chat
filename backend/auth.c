@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static const char *get(const char *name)
 {
@@ -512,19 +513,17 @@ static Id accept_invite(sqlite3 *db, Id user, const char *email, const char *tok
     return result ? ws : 0;
 }
 
-static Id signup_workspace(sqlite3 *db, const char *email, const char *token)
+static Id signup_workspace_digest(sqlite3 *db, const char *email, const char *digest)
 {
-    char digest[65];
-    if (!token_digest(token,digest)) return 0;
     Id workspace=number(db,"SELECT t.workspace_id FROM account_tokens t JOIN signup_links l "
         "ON l.id=t.signup_link_id AND l.workspace_id=t.workspace_id WHERE t.token=? AND t.kind='join' "
         "AND t.email=? AND t.expires>unixepoch() AND l.revoked=0","ss",digest,email);
     return signup_allowed(db,workspace,email) ? workspace : 0;
 }
 
-static Id accept_signup(sqlite3 *db, Id user, const char *email, const char *token)
+static Id accept_signup_digest(sqlite3 *db, Id user, const char *email, const char *digest)
 {
-    Id workspace=signup_workspace(db,email,token);
+    Id workspace=signup_workspace_digest(db,email,digest);
     if (!workspace || !run_sql(db,
             "INSERT OR IGNORE INTO members(workspace_id,user_id,role,seen) VALUES(?,?,'member',unixepoch())","ii",workspace,user) ||
         !run_sql(db,"DELETE FROM account_tokens WHERE kind='join' AND email=? AND workspace_id=?","si",email,workspace) ||
@@ -532,6 +531,12 @@ static Id accept_signup(sqlite3 *db, Id user, const char *email, const char *tok
         return 0;
     audit(db,workspace,user,"member.joined_signup",email);
     return workspace;
+}
+
+static Id accept_signup(sqlite3 *db, Id user, const char *email, const char *token)
+{
+    char digest[65];
+    return token_digest(token,digest) ? accept_signup_digest(db,user,email,digest) : 0;
 }
 
 static bool onboarding(sqlite3 *db, Id user, const char *name)
@@ -759,6 +764,197 @@ static bare_response *sso_denied(bare_request *r, const char *reason, int status
     return problem(r,status,message);
 }
 
+#define ANDROID_SSO_ATTEMPTS 1024
+#define ANDROID_SSO_DURATION 300
+#define ANDROID_SSO_EXCHANGE_DURATION 60
+
+static const char *android_sso_origin(bare_request *r)
+{
+    const app_state *app=bare_request_app_context(r);
+    const char *origin=app->origin;
+    if (!origin) return NULL;
+    if (!strncmp(origin,"https://",8)) return origin;
+    const char *loopback[]={"http://127.0.0.1","http://localhost","http://[::1]"};
+    for (size_t i=0;i<sizeof(loopback)/sizeof(*loopback);i++) {
+        size_t length=strlen(loopback[i]);
+        if (!strncmp(origin,loopback[i],length) && (!origin[length] || origin[length]==':')) return origin;
+    }
+    return NULL;
+}
+
+static bool sso_hex(const char *value, size_t length)
+{
+    return strlen(value)==length && strspn(value,"0123456789abcdef")==length;
+}
+
+static bool sso_json(bare_request *r)
+{
+    bare_str type=bare_request_header(r,"Content-Type");
+    return type.len>=16 && !strncasecmp(type.data,"application/json",16) && (type.len==16 || type.data[16]==';');
+}
+
+static bare_response *sso_private(bare_response *response)
+{
+    bare_response_header(response,"Cache-Control","private, no-store");
+    bare_response_header(response,"Referrer-Policy","no-referrer");
+    return response;
+}
+
+static bare_response *android_sso_problem(bare_request *r, int status, const char *message)
+{
+    return sso_private(problem(r,status,message));
+}
+
+bare_response *android_sso_start(bare_request *r)
+{
+    const char *origin=android_sso_origin(r);
+    if (!origin || strlen(get("CHAT_SSO_KEY"))<32 || !*get("CHAT_SSO_ISSUER"))
+        return android_sso_problem(r,404,"Android sign-in is unavailable.");
+    if (!matching(bare_request_header(r,"Origin"),origin))
+        return android_sso_problem(r,403,"This sign-in must start on this server.");
+    if (!sso_json(r)) return android_sso_problem(r,415,"Use JSON to start Android sign-in.");
+    android_sso_start_input input;
+    if (android_sso_start_input_bind(r,&input)!=BARE_OK)
+        return android_sso_problem(r,422,"The sign-in request is incomplete.");
+    const char *challenge=request_string(r,input.challenge), *invitation=request_string(r,input.invitation),
+        *join=request_string(r,input.join), *verify=request_string(r,input.verify);
+    char digest[65]="";
+    const char *base64url="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_";
+    if (strlen(challenge)!=43 || strspn(challenge,base64url)!=43 ||
+        (*invitation && (!sso_hex(invitation,32) || *join || *verify)) ||
+        (*join && (!signup_link_key(join) || *verify)) || (*verify && !token_digest(verify,digest)))
+        return android_sso_problem(r,422,"The sign-in request is invalid.");
+    sqlite3 *db=request_db(r,true);
+    char request[65];
+    Id expires=(Id)time(NULL)+ANDROID_SSO_DURATION;
+    if (!db || !random_hex(request,32) || !run_sql(db,"DELETE FROM android_signins WHERE expires<=unixepoch()",""))
+        return android_sso_problem(r,503,"Could not start sign-in. Try again shortly.");
+    if (!run_sql(db,"INSERT INTO android_signins(id,origin,challenge,expires,invitation,signup_link,verification) "
+        "SELECT ?,?,?,?,?,?,? WHERE (SELECT count(*) FROM android_signins)<?",
+        "sssisssi",request,origin,challenge,expires,invitation,join,digest,(Id)ANDROID_SSO_ATTEMPTS) ||
+        sqlite3_changes(db)!=1 || !request_commit(r))
+        return android_sso_problem(r,503,"Could not start sign-in. Try again shortly.");
+    char browser[125];
+    snprintf(browser,sizeof(browser),"/oauth2/start?rd=%%2Fauth%%2Fsso%%3Fandroid%%3D%s",request);
+    Json *out=json_object_new_object();
+    add_text(out,"request",request);
+    add_text(out,"browser",browser);
+    add_int(out,"expires",expires);
+    return sso_private(reply(r,out,200));
+}
+
+static bool pkce_s256(const char *verifier, char challenge[45])
+{
+    const char *unreserved="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-._~";
+    size_t length=strlen(verifier);
+    unsigned char digest[32];
+    unsigned int size=0;
+    if (length<43 || length>128 || strspn(verifier,unreserved)!=length ||
+        !EVP_Digest(verifier,length,digest,&size,EVP_sha256(),NULL) || size!=sizeof(digest) ||
+        EVP_EncodeBlock((unsigned char *)challenge,digest,(int)size)!=44)
+        return false;
+    for (size_t i=0;i<43;i++) {
+        if (challenge[i]=='+') challenge[i]='-';
+        if (challenge[i]=='/') challenge[i]='_';
+    }
+    challenge[43]='\0';
+    return true;
+}
+
+bare_response *android_sso_exchange(bare_request *r)
+{
+    const char *origin=android_sso_origin(r);
+    if (!origin || !matching(bare_request_header(r,"Origin"),origin))
+        return android_sso_problem(r,403,"This sign-in belongs to another server.");
+    if (!sso_json(r)) return android_sso_problem(r,415,"Use JSON to complete Android sign-in.");
+    android_sso_exchange_input input;
+    if (android_sso_exchange_input_bind(r,&input)!=BARE_OK)
+        return android_sso_problem(r,422,"The sign-in response is incomplete.");
+    const char *request=request_string(r,input.request), *code=request_string(r,input.code),
+        *verifier=request_string(r,input.verifier);
+    char code_hash[65], challenge[45];
+    if (!sso_hex(request,64) || !token_digest(code,code_hash) || !pkce_s256(verifier,challenge))
+        return android_sso_problem(r,422,"The sign-in response is invalid.");
+    sqlite3 *db=request_db(r,true);
+    if (!db) return android_sso_problem(r,503,"Could not complete sign-in. Try again shortly.");
+    sqlite3_stmt *record=sql(db,"SELECT user_id,coalesce(workspace_id,0),challenge,code_hash FROM android_signins "
+        "WHERE id=? AND origin=? AND expires>unixepoch() AND user_id IS NOT NULL","ss",request,origin);
+    Id user=0, workspace=0;
+    if (record && sqlite3_step(record)==SQLITE_ROW && strlen(col(record,2))==43 && strlen(col(record,3))==64 &&
+        !CRYPTO_memcmp(col(record,2),challenge,43) && !CRYPTO_memcmp(col(record,3),code_hash,64)) {
+        user=sqlite3_column_int64(record,0);
+        workspace=sqlite3_column_int64(record,1);
+    }
+    sqlite3_finalize(record);
+    if (!user || !number(db,"SELECT 1 FROM members WHERE user_id=? AND (?2=0 OR workspace_id=?2)","ii",user,workspace))
+        return android_sso_problem(r,403,"This sign-in could not be verified. Start again in the Android app.");
+    if (!run_sql(db,"DELETE FROM android_signins WHERE id=?","s",request) || sqlite3_changes(db)!=1)
+        return android_sso_problem(r,503,"Could not complete sign-in. Try again shortly.");
+    return sso_private(joined_session(r,db,user,workspace));
+}
+
+static bare_response *android_sso_page(bare_request *r, const char *title, const char *description, Buffer *action,
+    bool confirming)
+{
+#ifdef APP_HTML
+    if (action->failed) return android_sso_problem(r,503,"Could not display Android sign-in.");
+    bare_html_field fields[]={
+        {.name="title",.value={title,strlen(title)}},
+        {.name="description",.value={description,strlen(description)}},
+        {.name="action",.trusted_html=true,.value={action->data,action->len}},
+        {.name="asset_build",.value={app_asset_build,strlen(app_asset_build)}},
+        {.name="reload",.trusted_html=true},
+    };
+    bare_response *response=render_page(r,"android-sso",fields,sizeof(fields)/sizeof(*fields));
+    bare_response_header(response,"Referrer-Policy",confirming ? "same-origin" : "no-referrer");
+    return response;
+#else
+    (void)title;
+    (void)description;
+    (void)action;
+    (void)confirming;
+    return android_sso_problem(r,404,"Android sign-in is unavailable.");
+#endif
+}
+
+static bare_response *android_sso_confirm(bare_request *r, sqlite3 *db, const char *origin,
+    const char *request, const char *identity, const char *email)
+{
+    char nonce[65], nonce_hash[65];
+    if (!random_hex(nonce,32) || !token_digest(nonce,nonce_hash) ||
+        !run_sql(db,"UPDATE android_signins SET nonce_hash=?,identity_hash=? WHERE id=? AND origin=? "
+            "AND expires>unixepoch() AND user_id IS NULL","ssss",nonce_hash,identity,request,origin) ||
+        sqlite3_changes(db)!=1 || !request_commit(r))
+        return android_sso_problem(r,403,"This sign-in has expired. Start again in the Android app.");
+    Buffer action={0}, description={0};
+    buf(&description,"Continue in the Android app as %s.",email);
+    bare_html_format(&action,"<form method=\"post\" action=\"/auth/sso?android=%s\">"
+        "<input type=\"hidden\" name=\"nonce\" value=\"%s\">"
+        "<button type=\"submit\" class=\"primary\">Continue in Android</button></form>",request,nonce);
+    bare_response *out=android_sso_page(r,"Confirm Android sign-in",description.data ? description.data : "",&action,true);
+    clear(&description);
+    clear(&action);
+    return out;
+}
+
+static bare_response *android_sso_approved(bare_request *r, sqlite3 *db, const char *origin,
+    const char *request, Id user, Id workspace)
+{
+    char code[65], digest[65];
+    if (!random_hex(code,32) || !token_digest(code,digest) || !run_sql(db,
+        "UPDATE android_signins SET code_hash=?,user_id=?,workspace_id=nullif(?,0),"
+        "expires=min(expires,unixepoch()+?),nonce_hash='',identity_hash='',invitation='',signup_link='',verification='' "
+        "WHERE id=? AND origin=? AND expires>unixepoch() AND user_id IS NULL",
+        "siiiss",digest,user,workspace,(Id)ANDROID_SSO_EXCHANGE_DURATION,request,origin) || sqlite3_changes(db)!=1 || !request_commit(r))
+        return android_sso_problem(r,503,"Could not complete sign-in. Start again in the Android app.");
+    Buffer action={0};
+    bare_html_format(&action,"<a class=\"primary\" href=\"chat.supersimple.app://auth/callback?request=%s&amp;code=%s\">"
+        "Open Super Simple Chat</a>",request,code);
+    bare_response *out=android_sso_page(r,"Return to Super Simple Chat","Open the Android app to finish signing in.",&action,false);
+    clear(&action);
+    return out;
+}
+
 bare_response *sso(bare_request *r)
 {
     bare_verified_identity verified;
@@ -788,27 +984,60 @@ bare_response *sso(bare_request *r)
                 if (*p!='.') gmail[at++]=(char)tolower((unsigned char)*p);
         }
     }
+    const char *android=query(r,"android"), *origin=*android ? android_sso_origin(r) : NULL;
+    const bool confirming=bare_request_method(r)==BARE_POST;
+    if ((confirming && (!origin || !matching(bare_request_header(r,"Origin"),origin))) ||
+        (*android && (!origin || !sso_hex(android,64))))
+        return android_sso_problem(r,403,"This sign-in belongs to another server or has expired.");
     const char *key=query(r,"join"), *invitation=query(r,"invitation"), *confirmation=query(r,"verify");
-    const char *verification="";
+    char native_key[33]="", native_invitation[33]="", verification[65]="";
     const char *verification_error="Open a valid confirmation link and sign in with the email it was sent to.";
-    if (*confirmation) {
+    if (!origin && *confirmation) {
         bare_str signup_cookie=bare_request_cookie(r,"chat_signup");
-        char digest[65];
-        if (*key || *invitation || strlen(confirmation)!=64 || !bare_secret_digest(signup_cookie,digest) ||
-            CRYPTO_memcmp(confirmation,digest,64))
+        if (*key || *invitation || strlen(confirmation)!=64 || !bare_secret_digest(signup_cookie,verification) ||
+            CRYPTO_memcmp(confirmation,verification,64))
             return sso_denied(r,"verify",403,verification_error);
-        verification=request_string(r,signup_cookie);
     }
     sqlite3 *db = request_db(r, true);
-    if (!db)
-        return problem(r, 503, "Sign-in is temporarily unavailable.");
-    Id workspace=*confirmation ? signup_workspace(db,email,verification) : 0;
+    if (!db) return problem(r,503,"Sign-in is temporarily unavailable.");
+    if (origin) {
+        Buffer proof={0};
+        char bound_identity[65];
+        buf(&proof,"%zu:%s%zu:%s%zu:%s",strlen(issuer),issuer,strlen(subject),subject,strlen(email),email);
+        if (proof.failed || !proof.data) {
+            clear(&proof);
+            return android_sso_problem(r,503,"Could not verify sign-in. Try again shortly.");
+        }
+        sha(proof.data,bound_identity);
+        clear(&proof);
+        if (!confirming) return android_sso_confirm(r,db,origin,android,bound_identity,email);
+        android_sso_confirmation_input input;
+        char nonce_hash[65];
+        if (android_sso_confirmation_input_bind(r,&input)!=BARE_OK ||
+            !bare_secret_digest(input.nonce,nonce_hash) || !matching(input.android,android))
+            return android_sso_problem(r,403,"Confirm sign-in again in your browser.");
+        sqlite3_stmt *attempt=sql(db,"SELECT invitation,signup_link,verification,nonce_hash,identity_hash "
+            "FROM android_signins WHERE id=? AND origin=? AND expires>unixepoch() AND user_id IS NULL","ss",android,origin);
+        bool approved=attempt && sqlite3_step(attempt)==SQLITE_ROW && strlen(col(attempt,3))==64 &&
+            strlen(col(attempt,4))==64 && !CRYPTO_memcmp(nonce_hash,col(attempt,3),64) &&
+            !CRYPTO_memcmp(bound_identity,col(attempt,4),64);
+        if (approved) {
+            snprintf(native_invitation,sizeof(native_invitation),"%s",col(attempt,0));
+            snprintf(native_key,sizeof(native_key),"%s",col(attempt,1));
+            snprintf(verification,sizeof(verification),"%s",col(attempt,2));
+        }
+        sqlite3_finalize(attempt);
+        if (!approved) return android_sso_problem(r,403,"This sign-in has expired or the account changed. Start again in the Android app.");
+        key=native_key;
+        invitation=native_invitation;
+    }
+    Id workspace=*verification ? signup_workspace_digest(db,email,verification) : 0;
     if (*key) {
         sqlite3_stmt *record=signup_link(db,key);
         if (record && sqlite3_step(record)==SQLITE_ROW) workspace=sqlite3_column_int64(record,1);
         sqlite3_finalize(record);
     }
-    if (*confirmation && !workspace) {
+    if (*verification && !workspace) {
         request_close(r);
         return sso_denied(r,"verify",403,verification_error);
     }
@@ -821,7 +1050,7 @@ bare_response *sso(bare_request *r)
     size_t count = invites ? json_object_array_length(invites) : 0;
     bool may_join=*verification || (!*invitation && signup_allowed_identity(db,workspace,email,gmail));
     Id id = number(db, "SELECT id FROM users WHERE issuer=? AND subject=?", "ss", issuer, subject);
-    if (!id) {
+    if (!id && !origin) {
         run_sql(db, "UPDATE users SET issuer=?,subject=? WHERE email=? AND issuer IS NULL AND NOT EXISTS(SELECT 1 FROM bots WHERE user_id=users.id)", "sss", issuer,
                 subject, email);
         id = number(db, "SELECT id FROM users WHERE issuer=? AND subject=?", "ss", issuer, subject);
@@ -838,7 +1067,7 @@ bare_response *sso(bare_request *r)
     bool accepted=id>0 && (*invitation ? count>0 : count>0 || may_join ||
         number(db,"SELECT 1 FROM members WHERE user_id=? AND (?='' OR workspace_id=?)","isi",id,key,workspace));
     if (accepted && *verification) {
-        accepted=accept_signup(db,id,email,verification)==workspace;
+        accepted=accept_signup_digest(db,id,email,verification)==workspace;
     } else if (accepted && may_join) {
         accepted=run_sql(db,"INSERT OR IGNORE INTO members(workspace_id,user_id,role,seen) VALUES(?,?,'member',unixepoch())","ii",workspace,id);
         if (accepted && sqlite3_changes(db)) audit(db,workspace,id,"member.joined_sso",email);
@@ -857,6 +1086,12 @@ bare_response *sso(bare_request *r)
         if (*invitation) workspace=ws;
     }
     json_object_put(invites);
+    if (origin) {
+        bare_response *out=accepted ? android_sso_approved(r,db,origin,android,id,workspace) :
+            android_sso_problem(r,403,"This account could not sign in. Sign in with email or ask your workspace administrator for access.");
+        request_close(r);
+        return out;
+    }
     char redirect[32]="/";
     if (workspace) {
         char destination[11]="";

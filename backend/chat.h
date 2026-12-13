@@ -251,6 +251,8 @@ bare_response *home(bare_request *);
 bare_response *login_page(bare_request *);
 bare_response *auth_write(bare_request *);
 bare_response *sso(bare_request *);
+bare_response *android_sso_start(bare_request *);
+bare_response *android_sso_exchange(bare_request *);
 bare_response *signout(bare_request *);
 bare_response *state_view(bare_request *);
 bare_response *workspace_changes(bare_request *);

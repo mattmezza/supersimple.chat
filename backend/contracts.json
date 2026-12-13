@@ -322,6 +322,30 @@
       "verify": {"type":"text","max":256,"required":false}
     }
   },
+  "android_sso_start_input": {
+    "kind": "input",
+    "fields": {
+      "challenge": {"type":"text","min":43,"max":43},
+      "invitation": {"type":"text","max":32,"required":false},
+      "join": {"type":"text","max":32,"required":false},
+      "verify": {"type":"text","max":64,"required":false}
+    }
+  },
+  "android_sso_exchange_input": {
+    "kind": "input",
+    "fields": {
+      "request": {"type":"text","min":64,"max":64},
+      "code": {"type":"text","min":64,"max":64},
+      "verifier": {"type":"text","min":43,"max":128}
+    }
+  },
+  "android_sso_confirmation_input": {
+    "kind": "input",
+    "fields": {
+      "android": {"type":"text","source":"query","min":64,"max":64},
+      "nonce": {"type":"text","min":64,"max":64}
+    }
+  },
   "account_input": {
     "kind": "input",
     "unknown": "ignore",

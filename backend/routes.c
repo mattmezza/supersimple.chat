@@ -182,6 +182,9 @@ static const bare_route routes[] = {
 #endif
 #endif
     ROUTE(BARE_GET, "/auth/sso", BARE_PUBLIC, sso),
+    ROUTE(BARE_POST, "/auth/sso", BARE_PUBLIC, sso),
+    ROUTE(BARE_POST, "/auth/android/start", BARE_PUBLIC, android_sso_start),
+    ROUTE(BARE_POST, "/auth/android/exchange", BARE_PUBLIC, android_sso_exchange),
     ROUTE(BARE_POST, "/auth/signout", BARE_SESSION, signout),
     ROUTE(BARE_POST, "/authenticate/{intent}", BARE_PUBLIC, auth_write),
     ROUTE(BARE_POST, "/account/{tab}", BARE_SESSION, account_write),
