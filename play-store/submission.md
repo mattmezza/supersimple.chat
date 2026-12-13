@@ -33,6 +33,8 @@ The current client uses HTTPS for public hosts and accepts HTTP for confirmed lo
 
 Use an isolated demo account and fictional content. Show the user action, the active service notification and its controls, and how the operation ends. Give Play Console a viewable link for each declared type. [Foreground service declarations](https://support.google.com/googleplay/android-developer/answer/13392821?hl=en)
 
+For incoming calls, test with Android notifications enabled and the app in the background. A high-priority notification offers Answer and Decline and expires when the invitation times out. Verify the generic alert on lock screens configured to hide private content. Answer opens the app and checks that the invitation is still valid. Android prompts for microphone or camera access when needed to join. [Incoming notification implementation](../android/app/src/main/java/chat/supersimple/app/data/UnifiedPushNotifications.kt) · [App permissions](../android/app/src/main/AndroidManifest.xml)
+
 | Type | Intended use | Review demonstration |
 | --- | --- | --- |
 | Media playback | Keep incoming audio playing during an ongoing voice or video call when the app moves to the background. Delaying or interrupting it leaves the user unable to hear the call. | Start a call with a second demo participant, leave the call screen, and show the ongoing call notification. Reopen or end the call from the notification. |

@@ -60,6 +60,16 @@ The app icon uses the existing speech-bubble mark from [the project icon](../pwa
 
 ## Phone screenshots
 
-Use current Android screens from a demo workspace with fictional messages and participants. Put workspace and conversation screens first so the first two images show how the app is used. Preview the gallery in Play Console to check text readability and order. [Play screenshot requirements](https://support.google.com/googleplay/android-developer/answer/9866151?hl=en)
+Upload in this order.
+
+| File | Alt text |
+| --- | --- |
+| [01-workspace.png](graphics/phone/01-workspace.png) | Evergreen Studio workspace with channels, unread counts, and direct messages. |
+| [02-conversation.png](graphics/phone/02-conversation.png) | Design channel with team updates, emoji reactions, and a link to the replies. |
+| [03-thread.png](graphics/phone/03-thread.png) | A design review thread showing the original message, reply count, and reply composer. |
+| [04-call.png](graphics/phone/04-call.png) | An active voice call with two participant tiles and controls for microphone, camera, screen sharing, audio output, and hangup. |
+| [05-notifications.png](graphics/phone/05-notifications.png) | Dark-mode notification settings for the Android device, the workspace, and an email digest. |
+
+Each 1080 × 1920 RGB PNG uses an app-window capture from the native Android build on a Samsung phone. The Evergreen Studio workspace uses fictional participants and messages. The navy frame and captions sit outside the captured app UI. Preview the gallery in Play Console to check text readability and order. [Play screenshot requirements](https://support.google.com/googleplay/android-developer/answer/9866151?hl=en)
 
 The [submission checklist](submission.md) covers app access, policy and permission declarations, and release packaging.
