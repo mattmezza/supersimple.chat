@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.outlined.FormatListBulleted
 import androidx.compose.material.icons.outlined.FormatListNumbered
 import androidx.compose.material.icons.outlined.FormatQuote
 import androidx.compose.material.icons.outlined.FormatStrikethrough
+import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.InsertEmoticon
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MicNone
@@ -75,6 +77,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -87,7 +90,6 @@ import androidx.core.content.FileProvider
 import chat.supersimple.app.ChatApplication
 import java.io.File
 import java.time.ZonedDateTime
-import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -252,6 +254,7 @@ internal fun ChatComposer(
     var schedules by remember { mutableStateOf(false) }
     var pickTime by remember { mutableStateOf(false) }
     var recordAudio by remember { mutableStateOf(false) }
+    var composerFocused by remember { mutableStateOf(false) }
     var captureFile by rememberSaveable { mutableStateOf("") }
     val editing = draft.editId > 0 || draft.scheduledId > 0
     val textReady = draft.field.text.isNotBlank()
@@ -393,31 +396,31 @@ internal fun ChatComposer(
     }
     DisposableEffect(scope) { onDispose { action(ChatAction.Typing(scope, false)) } }
 
-    val mention = mentionAt(draft.field)
-    val mentions = remember(mention, state.mentions) {
-        if (mention == null) emptyList() else {
-            val query = mention.value.drop(1).lowercase(Locale.ROOT)
-            state.mentions.filter { it.name.lowercase(Locale.ROOT).contains(query) }.take(5)
-        }
-    }
+    val mention = if (composerFocused && !draft.sending) mentionAt(draft.field) else null
+    val mentions = if (mention == null) emptyList() else chatMentions(scope, state, mention.value.drop(1))
     if (mentions.isNotEmpty() && mention != null && !draft.sending) {
         Surface(color = colors.surfaceContainerHigh, shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(horizontal = 12.dp)) {
-            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                mentions.forEach { person ->
+            Column(Modifier.fillMaxWidth().heightIn(max = 168.dp).verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
+                mentions.forEach { suggestion ->
                     Row(
                         Modifier.fillMaxWidth().clickable {
-                            val name = person.name.replace("]", "").replace('\n', ' ')
-                            draft.field = replaceSelection(
+                            val next = replaceSelection(
                                 draft.field.copy(selection = TextRange(mention.range.first, mention.range.last + 1)),
-                                "@[$name](user:${person.id}) ",
+                                "${suggestion.token} ",
                             )
+                            if (next.text.length <= DraftLimit) draft.field = next
                             focus.requestFocus()
                         }.padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        ChatAvatar(person, 29.dp)
-                        Text(person.name, style = MaterialTheme.typography.bodyMedium)
+                        if (suggestion.person != null) ChatAvatar(suggestion.person, 29.dp)
+                        else Icon(Icons.Outlined.Group, null, Modifier.size(29.dp), colors.onSurfaceVariant)
+                        Column {
+                            Text(suggestion.label, style = MaterialTheme.typography.bodyMedium)
+                            if (suggestion.detail.isNotBlank()) Text(suggestion.detail, style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant)
+                        }
                     }
                 }
             }
@@ -511,6 +514,13 @@ internal fun ChatComposer(
                     }
                 }
             }
+            if (composerFocused && !editing && !draft.sending && state.online && scope.threadId == 0L) {
+                ChatCommandSuggestions(state.workspace?.id ?: 0, scope, state.messageLinkBase, draft.field.text) { command ->
+                    val text = "$command "
+                    draft.field = TextFieldValue(text, TextRange(text.length))
+                    focus.requestFocus()
+                }
+            }
             OutlinedTextField(
                 value = draft.field,
                 onValueChange = { next ->
@@ -519,7 +529,7 @@ internal fun ChatComposer(
                         draft.field = preserveMentions(draft.field, next)
                     }
                 },
-                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { composerFocused = it.hasFocus },
                 enabled = !draft.sending,
                 placeholder = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 minLines = 1,

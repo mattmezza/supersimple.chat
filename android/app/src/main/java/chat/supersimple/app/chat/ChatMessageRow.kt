@@ -38,7 +38,6 @@ import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -87,6 +86,7 @@ internal fun ChatMessageRow(
     var deleteConfirm by remember(message.id) { mutableStateOf(false) }
     var imagePreview by remember(message.id) { mutableStateOf<ChatAttachment?>(null) }
     var mediaPreview by remember(message.id) { mutableStateOf<ChatAttachment?>(null) }
+    var reactionPeople by remember(message.id) { mutableStateOf<String?>(null) }
     val pending = message.pendingKey.isNotBlank()
     val isCall = message.systemEvent == "call_started"
     val activeCall = isCall && message.callRoom.isNotBlank() && message.callReady && message.callEnded <= 0
@@ -248,12 +248,8 @@ internal fun ChatMessageRow(
             if (!message.deleted && message.reactions.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     message.reactions.forEach { reaction ->
-                        FilterChip(
-                            selected = reaction.mine,
-                            enabled = canReact,
-                            onClick = { react(reaction.emoji) },
-                            label = { Text("${reaction.emoji}  ${reaction.total}") },
-                        )
+                        ChatReactionChip(reaction, canReact, state.online && state.workspace != null,
+                            onReact = { react(reaction.emoji) }, onPeople = { reactionPeople = reaction.emoji })
                     }
                 }
             }
@@ -403,6 +399,11 @@ internal fun ChatMessageRow(
     }
     mediaPreview?.let { attachment ->
         ChatPlayablePreview(attachment, { mediaPreview = null }) { onAction(ChatAction.Download(attachment, open = false)) }
+    }
+    reactionPeople?.let { emoji ->
+        ChatReactionPeople(state.workspace?.id ?: 0, scope.conversationId, state.messageLinkBase, message.id, emoji) {
+            reactionPeople = null
+        }
     }
 }
 

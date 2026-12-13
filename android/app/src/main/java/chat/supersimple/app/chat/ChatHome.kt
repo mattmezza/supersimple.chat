@@ -2,6 +2,7 @@ package chat.supersimple.app.chat
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -70,6 +71,8 @@ internal fun ChatHome(state: ChatUiState, onAction: (ChatAction) -> Unit) {
     var workspaceMenu by remember { mutableStateOf(false) }
     var profileMenu by remember { mutableStateOf(false) }
     var moreMenu by remember { mutableStateOf(false) }
+    var organizeSections by remember { mutableStateOf(false) }
+    var moveConversation by remember { mutableStateOf<ChatConversation?>(null) }
     var directOnly by rememberSaveable { mutableStateOf(false) }
     var collapsed by rememberSaveable { mutableStateOf(longArrayOf()) }
     val work = state.workspace
@@ -239,7 +242,11 @@ internal fun ChatHome(state: ChatUiState, onAction: (ChatAction) -> Unit) {
                         }
                         if (expanded) {
                             items(grouped, key = { it.id }) { conversation ->
-                                ConversationRow(conversation) { onAction(ChatAction.OpenConversation(conversation.id)) }
+                                ConversationRow(
+                                    conversation,
+                                    open = { onAction(ChatAction.OpenConversation(conversation.id)) },
+                                    move = { moveConversation = conversation }.takeIf { state.sections.isNotEmpty() },
+                                )
                             }
                         }
                     }
@@ -305,6 +312,16 @@ internal fun ChatHome(state: ChatUiState, onAction: (ChatAction) -> Unit) {
                             MoreItem(ChatPanel.People, Icons.Outlined.Group, onAction) { moreMenu = false }
                             MoreItem(ChatPanel.Channels, Icons.Outlined.Tag, onAction) { moreMenu = false }
                             MoreItem(ChatPanel.Files, Icons.Outlined.FolderOpen, onAction) { moreMenu = false }
+                            if (work != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Organize sections") },
+                                    leadingIcon = { Icon(Icons.Outlined.FolderOpen, null) },
+                                    onClick = {
+                                        moreMenu = false
+                                        organizeSections = true
+                                    },
+                                )
+                            }
                             if (state.admin) {
                                 MoreItem(ChatPanel.WorkspaceSettings, Icons.Outlined.Settings, onAction) { moreMenu = false }
                             }
@@ -314,6 +331,12 @@ internal fun ChatHome(state: ChatUiState, onAction: (ChatAction) -> Unit) {
                 label = { Text("More") },
             )
         }
+    }
+    if (organizeSections || moveConversation != null) {
+        ChatSections(state, moveConversation, onDismiss = {
+            organizeSections = false
+            moveConversation = null
+        }, onChanged = { onAction(ChatAction.Refresh) })
     }
 }
 
@@ -347,13 +370,14 @@ private fun MoreItem(panel: ChatPanel, icon: ImageVector, onAction: (ChatAction)
 }
 
 @Composable
-private fun ConversationRow(conversation: ChatConversation, open: () -> Unit) {
+private fun ConversationRow(conversation: ChatConversation, open: () -> Unit, move: (() -> Unit)?) {
     val colors = MaterialTheme.colorScheme
     val unread = conversation.unread > 0
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(9.dp))
             .background(if (unread) colors.primaryContainer.copy(alpha = 0.34f) else colors.surface)
-            .clickable(role = Role.Button, onClick = open).padding(horizontal = 12.dp, vertical = 6.dp),
+            .combinedClickable(role = Role.Button, onClick = open, onLongClick = move,
+                onLongClickLabel = "Move to section").padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ChatConversationIcon(conversation, 33.dp)
