@@ -1,3 +1,5 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -61,6 +63,8 @@ dependencies {
 
 abstract class ChatAssets : DefaultTask() {
     @get:InputFile abstract val emoji: RegularFileProperty
+    @get:InputFile abstract val releaseNotes: RegularFileProperty
+    @get:Input abstract val appVersion: Property<String>
     @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
 
     @TaskAction
@@ -68,12 +72,32 @@ abstract class ChatAssets : DefaultTask() {
         val target = outputDirectory.file("emoji-catalog.json").get().asFile
         target.parentFile.mkdirs()
         emoji.get().asFile.copyTo(target, overwrite = true)
+
+        val releases = JsonSlurper().parse(releaseNotes.get().asFile) as Map<*, *>
+        val currentVersion = releaseVersion(appVersion.get())
+        val compareVersion = compareBy<List<Int>>({ it[0] }, { it[1] }, { it[2] })
+        val release = releases.entries.mapNotNull { (key, value) ->
+            val tag = (key as? String)?.takeIf { it.startsWith("android-v") } ?: return@mapNotNull null
+            val notes = value as? Map<*, *> ?: return@mapNotNull null
+            val version = releaseVersion(tag.removePrefix("android-v")) ?: return@mapNotNull null
+            if (currentVersion == null || compareVersion.compare(version, currentVersion) > 0) return@mapNotNull null
+            version to (notes + ("version" to tag))
+        }.maxWithOrNull { first, second -> compareVersion.compare(first.first, second.first) }
+        outputDirectory.file("release-notes.json").get().asFile.writeText(JsonOutput.toJson(release?.second.orEmpty()))
+    }
+
+    private fun releaseVersion(version: String): List<Int>? {
+        if (!version.matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+"))) return null
+        val parts = version.split('.').mapNotNull(String::toIntOrNull)
+        return parts.takeIf { it.size == 3 }
     }
 }
 
 androidComponents.onVariants { variant ->
     val assets = tasks.register<ChatAssets>("copy${variant.name.replaceFirstChar(Char::uppercase)}ChatAssets") {
         emoji.set(rootProject.layout.projectDirectory.file("../pwa/public/emoji-catalog.json"))
+        releaseNotes.set(rootProject.layout.projectDirectory.file("../pwa/src/release-notes.json"))
+        appVersion.set(variant.outputs.single().versionName)
         outputDirectory.set(layout.buildDirectory.dir("generated/chat-assets/${variant.name}"))
     }
     variant.sources.assets?.addGeneratedSourceDirectory(assets, ChatAssets::outputDirectory)

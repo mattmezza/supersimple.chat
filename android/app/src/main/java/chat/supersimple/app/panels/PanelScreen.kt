@@ -109,6 +109,7 @@ internal fun PanelScreen(
     val saved = rememberSaveableStateHolder()
     saved.SaveableStateProvider("$destination:${if (nested.isNotBlank()) nestedId else id}") {
         when (destination) {
+            ChatPanel.WhatsNew.name -> WhatsNewScreen(title, localBack)
             "NewMessage", "NewChannel", "People", "Channels", "Groups", "GroupMembers",
             "Recent", "Activity", "Threads", "Saved", "Archived", "Files", "Scheduled" -> {
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {

@@ -143,7 +143,7 @@ internal fun ChatHome(state: ChatUiState, onAction: (ChatAction) -> Unit) {
                         )
                         listOf(
                             ChatPanel.Profile, ChatPanel.Status, ChatPanel.Preferences,
-                            ChatPanel.Scheduled, ChatPanel.Archived, ChatPanel.Help,
+                            ChatPanel.Scheduled, ChatPanel.Archived, ChatPanel.WhatsNew, ChatPanel.Help,
                         ).forEach { panel ->
                             DropdownMenuItem(
                                 text = { Text(panel.label) },

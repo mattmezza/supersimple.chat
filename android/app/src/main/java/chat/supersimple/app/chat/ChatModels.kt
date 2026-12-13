@@ -26,6 +26,7 @@ enum class ChatPanel(val label: String) {
     Preferences("Preferences"),
     WorkspaceSettings("Workspace settings"),
     ChannelDetails("Conversation details"),
+    WhatsNew("What’s new"),
     Help("Help"),
     SignOut("Sign out"),
 }
