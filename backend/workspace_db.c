@@ -17,9 +17,9 @@ static bool key_valid(const char *key)
 static bool snapshot_schema_supported(sqlite3 *db)
 {
     static const char *const tables[]={
-        "account_mail_requests", "account_tokens", "activity", "audit", "bare_jobs", "bare_migrations", "bare_schedules", "bare_webhook_deliveries", "blob_gc", "bot_channels",
+        "account_mail_requests", "account_tokens", "activity", "android_signins", "audit", "bare_jobs", "bare_migrations", "bare_schedules", "bare_webhook_deliveries", "blob_gc", "bot_channels",
         "bots", "channel_bookmarks", "channel_feed_entries", "channel_feeds", "channel_members", "channel_reads",
-        "channel_reminders", "channels", "digest_due",
+        "channel_reminders", "channels", "conversation_mutes", "digest_due",
         "files", "group_channels", "group_members", "hidden_dms", "hook_receipts", "integrations", "invitation_mail_links", "invitations",
         "link_cards", "link_gc", "live_user_versions", "live_workspace_versions", "meeting_remote_closures", "members", "message_links",
         "message_search", "messages", "official_app_channels", "official_app_installations", "official_app_requests",
@@ -99,6 +99,15 @@ static bool prune_digest_jobs(sqlite3 *db)
             "AND NOT EXISTS(SELECT 1 FROM digest_due WHERE mail_job_id=bare_jobs.id)","");
 }
 
+static bool prune_automation_jobs(sqlite3 *db)
+{
+    return run_sql(db,"DELETE FROM bare_jobs WHERE kind='channel_automation' AND NOT ("
+                   "EXISTS (SELECT 1 FROM channel_feeds f WHERE f.job_id=bare_jobs.id "
+                   "AND bare_jobs.payload=printf('feed:%lld',f.id)) OR "
+                   "EXISTS (SELECT 1 FROM channel_reminders r WHERE r.job_id=bare_jobs.id "
+                   "AND bare_jobs.payload=printf('reminder:%lld',r.id)))","");
+}
+
 static bool scope_snapshot(sqlite3 *db, Id workspace)
 {
     if (sqlite3_exec(db,"PRAGMA secure_delete=ON",NULL,NULL,NULL)!=SQLITE_OK ||
@@ -108,26 +117,26 @@ static bool scope_snapshot(sqlite3 *db, Id workspace)
         run_sql(db,"CREATE TEMP TABLE active_accounts(id INTEGER PRIMARY KEY)","") &&
         run_sql(db,"INSERT INTO active_accounts SELECT user_id FROM members UNION SELECT user_id FROM bots","") &&
         run_sql(db,"DELETE FROM sessions","") && run_sql(db,"DELETE FROM sign_in_limits","") &&
+        run_sql(db,"DELETE FROM android_signins","") &&
         run_sql(db,"DELETE FROM account_tokens","") && run_sql(db,"DELETE FROM account_mail_requests","") &&
         run_sql(db,"DELETE FROM push_subscriptions","") && run_sql(db,"DELETE FROM slash_responses","") &&
         run_sql(db,"DELETE FROM activity WHERE user_id NOT IN (SELECT id FROM active_accounts)","") &&
         prune_digest_jobs(db) &&
         run_sql(db,"DELETE FROM saved WHERE user_id NOT IN (SELECT id FROM active_accounts)","") &&
         run_sql(db,"DELETE FROM thread_reads WHERE user_id NOT IN (SELECT id FROM active_accounts)","") &&
+        run_sql(db,"DELETE FROM conversation_mutes WHERE user_id NOT IN (SELECT id FROM active_accounts)","") &&
         run_sql(db,"DELETE FROM user_preferences WHERE user_id NOT IN (SELECT id FROM active_accounts)","") &&
         run_sql(db,"DELETE FROM live_user_versions","") &&
         run_sql(db,"UPDATE invitations SET mail_status='failed' WHERE mail_status='queued'","") &&
         prune_scheduled_jobs(db) &&
+        prune_automation_jobs(db) &&
         /* Integration and message triggers already dropped other workspaces' webhook deliveries and files. */
         run_sql(db,"DELETE FROM bare_jobs WHERE state IN ('done','failed') OR NOT ("
                    "(kind='scheduled_message' AND EXISTS (SELECT 1 FROM scheduled_messages s "
                    "WHERE s.id=CAST(bare_jobs.payload AS INTEGER) AND s.state='pending')) OR "
                    "(kind='attachment_color' AND EXISTS (SELECT 1 FROM files f "
                    "WHERE f.id=CAST(bare_jobs.payload AS INTEGER) AND f.image_color IS NULL)) OR "
-                   "(kind='channel_automation' AND (EXISTS (SELECT 1 FROM channel_feeds f "
-                   "WHERE f.job_id=bare_jobs.id AND bare_jobs.payload=printf('feed:%lld',f.id)) OR "
-                   "EXISTS (SELECT 1 FROM channel_reminders r WHERE r.job_id=bare_jobs.id "
-                   "AND bare_jobs.payload=printf('reminder:%lld',r.id)))) OR "
+                   "kind='channel_automation' OR "
                    "(kind='bare_webhook_delivery' AND EXISTS (SELECT 1 FROM bare_webhook_deliveries d "
                    "WHERE d.id=bare_jobs.payload AND d.status='pending')))","") &&
         run_sql(db,"DELETE FROM bare_schedules","") &&
@@ -163,10 +172,12 @@ static bool scope_remainder(sqlite3 *db, Id workspace)
     /* Delete the workspace's metadata while retaining the original cleanup
      * queue. Both deployments may still need the original object versions. */
     bool ok=run_sql(db,"CREATE TEMP TABLE previous_gc AS SELECT * FROM blob_gc","") &&
+        run_sql(db,"DELETE FROM android_signins WHERE workspace_id=?","i",workspace) &&
         run_sql(db,"DELETE FROM workspaces WHERE id=?","i",workspace) &&
         run_sql(db,"DELETE FROM organizations WHERE id NOT IN (SELECT org_id FROM workspaces)","") &&
         prune_scheduled_jobs(db) &&
         prune_digest_jobs(db) &&
+        prune_automation_jobs(db) &&
         run_sql(db,"DELETE FROM link_cards WHERE NOT EXISTS (SELECT 1 FROM message_links WHERE link_id=link_cards.id) "
                    "AND NOT EXISTS (SELECT 1 FROM channel_bookmarks WHERE link_id=link_cards.id)","") &&
         run_sql(db,"DELETE FROM blob_gc","") &&

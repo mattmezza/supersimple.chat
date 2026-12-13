@@ -108,6 +108,8 @@ static sqlite3 *chat_db(const app_state *app)
 
 static void chat_close(sqlite3 *db) { sqlite3_close_v2(db); }
 
+#include "klipy_test.inc"
+
 /* A write runs a peer's own queries again only when that user's version moved, and publishes
  * the same frame /changes returns. A revoked session still closes the live channel. */
 static void live_scope(const app_state *state)
@@ -337,6 +339,7 @@ int main(void)
     assert(chat_seed(&state) == BARE_OK);
     assert(chat_seed(&state) == BARE_OK);
     legacy_attachment(&state);
+    klipy_flows(&state);
     const bare_app app = app_routes(&state);
     assert(bare_app_check(&app) == BARE_OK);
     bare_test_response out;

@@ -73,7 +73,7 @@
             <a href={m.gif.url} target="_blank" rel="noopener noreferrer" aria-label="Open GIF">
               <img src={m.gif.url} width={m.gif.width} height={m.gif.height} alt={m.gif.title || "GIF from KLIPY"} loading="lazy" referrerpolicy="no-referrer">
             </a>
-            <figcaption>{#if m.gif.credit}{m.gif.credit} · {/if}Powered by KLIPY</figcaption>
+            <figcaption>{m.gif.credit ? `${m.gif.credit} · Powered by KLIPY` : "Powered by KLIPY"}</figcaption>
           </figure>
         {:else if recording}Saved by {m.name}{:else if conversion}New members can see the conversation’s history.{:else if channelNotice || membershipNotice}{m.body}{:else}{@html m.body_html}{/if}
       </div>

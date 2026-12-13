@@ -123,14 +123,15 @@ static bool selection_signature(const Context *c, Json *gif, Id expires, const c
 
 static int provider_request(bare_request *r, const char *target, Json *body, Json **response)
 {
-    bare_http_client client;
-    bare_http_options opts={.origin="https://api.klipy.com",.timeout_ms=3500};
-    if (bare_curl_http(&opts,&client)!=BARE_OK) return 0;
+    enum { response_limit=256*1024 };
+    const app_state *app=bare_request_app_context(r);
+    bare_http_client client=app->klipy_http;
+    bare_http_options opts={.origin="https://api.klipy.com",.timeout_ms=3500,.max_response=response_limit};
+    if (!client.send && bare_curl_http(&opts,&client)!=BARE_OK) return 0;
     static const bare_header headers[]={{"Accept","application/json"},{"Content-Type","application/json"}};
     const char *data=body ? json_object_to_json_string_ext(body,JSON_C_TO_STRING_PLAIN) : "";
     bare_http_call call={.method=body ? BARE_POST : BARE_GET,.target=target,.headers=headers,
         .header_count=body ? 2 : 1,.body={data,strlen(data)}};
-    enum { response_limit=256*1024 };
     char *bytes=malloc(response_limit);
     if (!bytes) return 0;
     bare_http_result result;
@@ -301,16 +302,15 @@ bare_response *klipy_send(bare_request *r)
         } else {
             id=insert_klipy_message(&c,gif,quote,thread,nonce);
             bool ready=id && context_commit(&c);
-            if (ready && !replay && customer_id(&c,customer)) {
-                context_close(&c);
-                register_share(r,str(gif,"slug"),customer,term);
-            }
+            bool shared=ready && !replay && customer_id(&c,customer);
+            context_close(&c);
+            if (shared) register_share(r,str(gif,"slug"),customer,term);
             if (!ready) id=0;
             status=422;
             error="Couldn’t send this GIF.";
         }
     }
-    context_close(&c);
+    if (c.db) context_close(&c);
     json_object_put(input);
     json_object_put(gif);
     if (!id) return problem(r,status,error);

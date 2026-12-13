@@ -9,7 +9,7 @@ import { createVideocalls, preflight, preview } from "/assets/chat/videocalls-v0
 
 export function createMeeting(ui) {
   const { api, path, upload, toast, updateMini, getState, refresh, clearOutbox,
-    fragment, prepareTimeline, openThread, nonce, renderOutbox, bindReplyComposer, loadingPlaceholder, watchTyping } = ui;
+    fragment, prepareTimeline, openThread, nonce, renderOutbox, bindReplyComposer, loadingPlaceholder, watchTyping, setGifButton } = ui;
   const modal = document.querySelector("#meeting");
   const root = document.querySelector("#meeting-body");
   const mini = document.querySelector("#meeting-mini");
@@ -207,6 +207,7 @@ export function createMeeting(ui) {
       const canPost = !locked && page?.dataset.canPost === "1";
       render({ chatEmpty: !replies.length, canPost, chatNotice: locked ? "This thread is locked." :
         canPost ? "" : "Posting is unavailable in this thread." }, current);
+      setGifButton($(".meeting-chat-form"),page?.dataset.gifs === "1");
       const feed = $(".meeting-chat-feed");
       feed.replaceChildren(...replies);
       prepareTimeline(feed);

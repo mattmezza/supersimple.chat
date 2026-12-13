@@ -2,6 +2,7 @@
 #define APP_H
 #include "bare_db.h"
 #include "bare_drivers.h"
+#include "bare_http_client.h"
 
 typedef struct live_updates LiveUpdates;
 
@@ -17,6 +18,7 @@ typedef struct {
     bool s3_only;
     const char *origin, *database_path;
     const char *call_control, *call_key, *call_signal;
+    bare_http_client klipy_http;
     bool dedicated_workspace, call_recordings;
 #ifdef APP_API_AUTH
     const char *api_key;

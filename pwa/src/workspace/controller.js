@@ -1517,22 +1517,25 @@ function setGifButton(form, visible) {
   if (button) button.hidden = !visible;
 }
 function pickGif(trigger) {
-  if (trigger.hidden || closeGifPicker || !state.channel || trigger.form.hasAttribute("data-scheduled-edit")) return;
+  const form = trigger.form;
+  if (trigger.hidden || closeGifPicker || form.hasAttribute("data-scheduled-edit")) return;
   if (!navigator.onLine) return toast("Reconnect to search GIFs.");
-  const thread = trigger.form.id === "thread-form" ? state.thread : 0;
-  if (!thread && state.editing) return toast("Finish editing before sending a GIF.");
-  const { channel, workspace } = state;
+  const { channel, workspace, thread } = composerInfo(form);
+  if (!channel) return;
+  if (form === composer.form && state.editing) return toast("Finish editing before sending a GIF.");
   const route = path(channel,workspace) + "/gifs";
   const selections = new WeakMap();
   const close = mountGifPicker({
     load: (q, page, signal) => api(`${route}?${new URLSearchParams({ q, page })}`, undefined, { signal }),
     send: async (choice, q) => {
-      if (workspace !== state.workspace || channel !== state.channel || (thread && thread !== state.thread))
+      const target = composerInfo(form);
+      if (!form.isConnected || workspace !== target.workspace || channel !== target.channel || thread !== target.thread)
         throw Error("This conversation is unavailable.");
       if (!selections.has(choice)) selections.set(choice,nonce());
       await api(route,{ gif: choice.gif, q, expires: choice.expires, signature: choice.signature,
         thread, nonce: selections.get(choice) });
-      afterWrite(channel).catch(showError);
+      const refresh = composerScopes.get(form)?.refresh || (() => afterWrite(channel));
+      Promise.resolve().then(refresh).catch(showError);
     },
     close: () => closeGifPicker?.(),
   });
@@ -2032,6 +2035,7 @@ function previewAttachment(target) {
       const page = content.querySelector(".message-page");
       const locked = page?.dataset.threadLocked === "1";
       form.hidden = locked || page?.dataset.canPost !== "1";
+      setGifButton(form,page?.dataset.gifs === "1");
       status.textContent = locked ? "This thread is locked." : "Posting is unavailable in this thread.";
       status.hidden = !form.hidden;
       render();
@@ -2121,6 +2125,7 @@ async function runMeeting(action, value, target) {
   meeting ??= import("/assets/chat/meeting.js").then(({ createMeeting }) =>
     createMeeting({ api, path, upload, toast, updateMini, getState: () => state, refresh: refreshState,
       fragment: timelineFragment, prepareTimeline, nonce, renderOutbox, clearOutbox, bindReplyComposer, loadingPlaceholder, watchTyping,
+      setGifButton,
       openThread: async (ws, channel, thread) => {
         if (ws !== state.workspace) await switchWorkspace(ws, channel);
         if (state.workspace === ws) await selectChannel(channel, { thread });

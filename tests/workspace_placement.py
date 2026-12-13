@@ -62,9 +62,22 @@ def run(folder):
         db.execute("INSERT INTO workspace_profiles(workspace_id,user_id,display_name) "
                    "SELECT workspace_id,user_id,CASE workspace_id WHEN ? THEN 'Scoped owner' ELSE 'Other owner' END "
                    "FROM members WHERE role='owner'", (original["id"],))
-        pending, hooks = {}, {}
-        # Each workspace has an outbound integration with a delivered and a queued webhook delivery.
+        pending, hooks, reminders = {}, {}, {}
         for workspace, target in ((original["id"], channel), (other, other_channel)):
+            db.execute("INSERT INTO android_signins(id,origin,challenge,expires,workspace_id) "
+                       "VALUES(?,'https://app.example.test','challenge',unixepoch()+600,?)",
+                       (str(workspace), workspace))
+            db.execute("INSERT INTO official_app_installations(workspace_id,app_key) VALUES(?,'reminders')", (workspace,))
+            db.execute("INSERT INTO official_app_channels(workspace_id,app_key,channel_id) VALUES(?,'reminders',?)",
+                       (workspace, target))
+            reminder = db.execute("INSERT INTO channel_reminders(channel_id,created_by,body,due,repeat,timezone,wall_seconds) "
+                                  "SELECT ?,user_id,'Scoped reminder',unixepoch()+600,'','UTC',0 "
+                                  "FROM members WHERE workspace_id=? AND role='owner'", (target, workspace)).lastrowid
+            payload = f"reminder:{reminder}"
+            job = db.execute("INSERT INTO bare_jobs(kind,payload,locale,available_at,max_attempts) "
+                             "VALUES('channel_automation',?,'en',unixepoch()+600,3)", (payload,)).lastrowid
+            db.execute("UPDATE channel_reminders SET job_id=? WHERE id=?", (job, reminder))
+            reminders[workspace] = payload
             hook = db.execute("INSERT INTO integrations(workspace_id,channel_id,created_by,name,kind,token,endpoint) "
                               "SELECT ?,?,user_id,'Hook','outbound',hex(randomblob(32)),'https://192.0.2.1/hook' "
                               "FROM members WHERE workspace_id=? AND role='owner'", (workspace, target, workspace)).lastrowid
@@ -89,16 +102,21 @@ def run(folder):
 
     with sqlite3.connect(destination) as db:
         assert db.execute("SELECT id FROM workspaces").fetchall() == [(original["id"],)]
+        assert db.execute("SELECT channel_id FROM official_app_channels").fetchall() == [(channel,)]
+        assert db.execute("SELECT channel_id FROM channel_reminders").fetchall() == [(channel,)]
         assert db.execute("SELECT display_name FROM workspace_profiles").fetchall() == [("Scoped owner",)]
         assert db.execute("SELECT name,password,issuer,email FROM users WHERE id=?", (former_id,)).fetchone()[:3] == (
             "Former Writer", None, None)
         assert db.execute("SELECT 1 FROM users WHERE email IN ('other@example.test','former@example.test')").fetchone() is None
         assert db.execute("SELECT kind,payload FROM bare_jobs ORDER BY kind DESC").fetchall() == [
-            ("scheduled_message", f"{queued}:1"), ("bare_webhook_delivery", pending[original["id"]])]
+            ("scheduled_message", f"{queued}:1"), ("channel_automation", reminders[original["id"]]),
+            ("bare_webhook_delivery", pending[original["id"]]),
+        ]
         assert db.execute("SELECT subscription,status FROM bare_webhook_deliveries ORDER BY status").fetchall() == [
             (hooks[original["id"]], "delivered"), (hooks[original["id"]], "pending")]
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         assert db.execute("SELECT count(*) FROM sessions").fetchone() == (0,)
+        assert db.execute("SELECT count(*) FROM android_signins").fetchone() == (0,)
         assert db.execute("SELECT count(*) FROM blob_gc").fetchone() == (0,)
         file_id, = db.execute("SELECT public_id FROM files").fetchone()
         db.execute("UPDATE scheduled_messages SET due=unixepoch()+1")
@@ -108,6 +126,10 @@ def run(folder):
         assert db.execute("SELECT count(*) FROM workspaces").fetchone() == (2,)
         assert db.execute("SELECT count(*) FROM files").fetchone() == (2,)
     with sqlite3.connect(remainder) as db:
+        assert db.execute("SELECT channel_id FROM official_app_channels").fetchall() == [(other_channel,)]
+        assert db.execute("SELECT channel_id FROM channel_reminders").fetchall() == [(other_channel,)]
+        assert db.execute("SELECT payload FROM bare_jobs WHERE kind='channel_automation'").fetchall() == [(reminders[other],)]
+        assert db.execute("SELECT workspace_id FROM android_signins").fetchall() == [(other,)]
         assert db.execute("SELECT display_name FROM workspace_profiles").fetchall() == [("Other owner",)]
         assert db.execute("SELECT DISTINCT subscription FROM bare_webhook_deliveries").fetchall() == [(hooks[other],)]
     assert b"Other workspace private marker" not in destination.read_bytes()

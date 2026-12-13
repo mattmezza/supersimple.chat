@@ -434,6 +434,56 @@ def android_sso_flow(base, database, headers, account_id):
         assert conn.execute("SELECT issuer FROM users WHERE email='owner@example.test'").fetchone() == (None,)
 
 
+def catalog_and_polls(owner, member, guest, outsider, ws):
+    workspace = f"/w/{ws}"
+    channel = owner.settings(ws, "channel", {"name":"app-fixture"})["id"]
+    room = f"{workspace}/c/{channel}"
+    catalog = room+"/apps"
+    apps = workspace+"/apps"
+    command = {"text":'/poll "Pick a day" "Monday" "Tuesday"'}
+
+    outsider.call(catalog, code=401)
+    guest.call(catalog, code=404)
+    member.call(room+"/details/join", {})
+    assert member.call(apps)["policy"] == "approval"
+    assert member.call(room+"/command", command) == {"handled":False}
+    member.call(catalog, {"action":"install", "app":"polls"}, code=403)
+    member.call(catalog, {"action":"request", "app":"polls"})
+    [pending] = owner.call(apps)["requests"]
+    assert (pending["app_key"],pending["channel_id"]) == ("polls",channel)
+    member.call(apps, {"action":"approve", "id":pending["id"]}, code=403)
+    owner.call(apps, {"action":"approve", "id":pending["id"]}, csrf=False, code=403)
+    owner.call(apps, {"action":"approve", "id":pending["id"]})
+    assert next(app for app in member.call(catalog)["apps"] if app["key"]=="polls")["request_status"] == "approved"
+    assert [entry["command"] for entry in member.call(room+"/commands?q=%2Fpo")] == ["/poll"]
+    invalid = member.call(room+"/command", {"text":'/poll "One" "Same" "Same"'})
+    assert invalid["handled"] and "choices" in invalid["text"]
+    assert member.call(room+"/command", command) == {"handled":True}
+
+    def poll():
+        return next(message for message in owner.call(room+"/timeline?data=1")["messages"]
+                    if message["body"].startswith("Pick a day"))
+
+    def counts():
+        return [(vote["emoji"],vote["total"]) for vote in poll()["reactions"]]
+
+    assert counts() == [("1️⃣",0),("2️⃣",0)]
+    for desired in (True, False):
+        member.call(room+"/messages/reaction", {"id":poll()["id"], "emoji":"1️⃣", "reacted":desired})
+        assert counts() == [("1️⃣",int(desired)),("2️⃣",0)]
+    owner.call(catalog, {"action":"disable", "app":"polls"})
+    assert member.call(room+"/commands?q=%2Fpo") == []
+    assert counts() == [("1️⃣",0),("2️⃣",0)]
+
+    legacy = owner.settings(ws, "integration", {"kind":"inbound", "channel":channel, "name":"Legacy webhook"})["token"]
+    owner.call(catalog, {"action":"install", "app":"webhooks"})
+    created = owner.call(catalog, {"action":"webhook-create", "app":"webhooks", "name":"Catalog webhook"})["token"]
+    assert outsider.call("/hooks/slack/"+created, {"text":"Before access removal"}) == b"ok"
+    owner.call(apps, {"action":"uninstall", "app":"webhooks"})
+    outsider.call("/hooks/slack/"+created, {"text":"After access removal"}, code=404)
+    assert outsider.call("/hooks/slack/"+legacy, {"text":"Legacy webhook retained"}) == b"ok"
+
+
 def run(base, database):
     owner, member, guest, sso, outsider = (Client(base) for _ in range(5))
     assert owner.call("/health/ready") == {"status":"ready"}
@@ -1184,6 +1234,7 @@ def run(base, database):
     Client(base).call("/authenticate/login",owner_login,headers={"X-Forwarded-For":"198.51.100.4"})
     thread_directory(owner,member,guest,outsider,ws,general,dm,other,database)
     attachment_previews(owner,member,outsider,ws,database)
+    catalog_and_polls(owner,member,guest,outsider,ws)
     with sqlite3.connect(database) as conn:
         assert conn.execute("PRAGMA integrity_check").fetchone()==("ok",)
         assert conn.execute("PRAGMA foreign_key_check").fetchall()==[]

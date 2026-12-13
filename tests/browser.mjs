@@ -2623,8 +2623,24 @@ with sqlite3.connect(sys.argv[1]) as db:
     const otherWorkspace=owner.locator(`#workspace-menu [data-switch="${secondWorkspace}"]`);
     assert.equal(await otherWorkspace.locator('[data-workspace-unread]').textContent(),'1');
     await otherWorkspace.click();
-    await owner.waitForURL(url=>url.pathname.startsWith(`/app/${newScope.workspaces.find(row=>row.id===secondWorkspace).url_key}/`));
+    const secondHome=`/app/${newScope.workspaces.find(row=>row.id===secondWorkspace).url_key}`;
+    await owner.waitForURL(url=>url.pathname.startsWith(secondHome+'/'));
     await dot.waitFor({state:'hidden',...timeout});
+
+    await owner.goto(base+secondHome+`/apps?channel=${secondGeneral}`);
+    const pollApp=owner.locator('[data-app="polls"]');
+    await pollApp.getByRole('button',{name:'Install and enable',exact:true}).click();
+    await pollApp.getByText('Enabled in this channel',{exact:true}).waitFor(timeout);
+    await owner.getByRole('button',{name:'Back to channel',exact:true}).click();
+    await post(owner,'/poll "Which day works?" "Monday" "Tuesday"');
+    const poll=owner.locator('#timeline article[data-message]').filter({hasText:'Which day works?'});
+    const option=poll.locator('button[data-poll-option]').first();
+    await option.getByText('0',{exact:true}).waitFor(timeout);
+    await option.click();
+    await option.getByText('1',{exact:true}).waitFor(timeout);
+    await option.click();
+    await option.getByText('0',{exact:true}).waitFor(timeout);
+
     assert.deepEqual(errors,[]);
     console.log('Browser workflows passed');
 } catch(error) {
