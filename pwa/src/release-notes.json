@@ -1,4 +1,38 @@
 {
+  "v0.17.2": {
+    "title": "Find activity by workspace",
+    "summary": "Activity opens to your current workspace. Use the Workspace filter to switch to another workspace or see them all.",
+    "new": [
+      {
+        "title": "Choose which workspace to catch up on",
+        "description": "Filter Activity by workspace and use Mark all as read to clear unread items in that workspace."
+      }
+    ]
+  },
+  "android-v0.1.0": {
+    "title": "Stay in the conversation on Android",
+    "summary": "Catch up by workspace and keep your call within reach while you chat.",
+    "new": [
+      {
+        "title": "Filter Activity by workspace",
+        "description": "Activity opens to your current workspace. Choose another workspace or see them all."
+      },
+      {
+        "title": "Read what’s new from your account menu",
+        "description": "Open What’s new to see the latest Android release notes."
+      }
+    ],
+    "improved": [
+      {
+        "title": "More room for calls and messages",
+        "description": "Tiles adapt to voice and video calls as people join. Pinch to zoom in on video, or minimize the call and drag it above the message box while you chat."
+      },
+      {
+        "title": "Automatic availability",
+        "description": "Your availability indicator follows your activity in the app."
+      }
+    ]
+  },
   "v0.16.2": {
     "title": "Hear what matters",
     "summary": "Choose which messages make a sound, pick up incoming calls, and see what changed whenever a new version is ready.",
