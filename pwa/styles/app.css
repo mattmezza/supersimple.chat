@@ -1031,6 +1031,7 @@ a {
   color: #57368c;
   background: #e9dcfd;
 }
+.app-avatar .icon { font-size: 19px; }
 .avatar.pink {
   color: #a44868;
   background: #f9ddea;

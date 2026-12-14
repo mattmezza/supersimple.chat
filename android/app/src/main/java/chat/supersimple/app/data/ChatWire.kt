@@ -150,6 +150,7 @@ internal fun ChatApi.message(row: JSONObject, workspace: Long): ChatMessage = Ch
     deleted = row.optLong("deleted_at") > 0L,
     deleter = row.text("deleter"),
     bot = row.flag("bot"),
+    officialApp = row.text("official_app"),
     imported = row.flag("imported"),
     systemEvent = row.text("system_event"),
     callRoom = row.text("call_room"),

@@ -679,7 +679,7 @@ static const char *const projection =
     "up.status_text,u.status_text) status_text,"
     "CASE WHEN EXISTS(SELECT 1 FROM active_call_status a WHERE a.workspace_id=scope.workspace_id AND a.user_id=u.id)"
     " THEN NULL WHEN up.status_text IS NULL THEN u.status_until ELSE up.status_until END status_until,"
-    "(m.official_app IS NOT NULL OR EXISTS(SELECT 1 FROM bots WHERE user_id=u.id)) bot,m.slack_ts IS NOT NULL imported,"
+    "m.official_app,(m.official_app IS NOT NULL OR EXISTS(SELECT 1 FROM bots WHERE user_id=u.id)) bot,m.slack_ts IS NOT NULL imported,"
     "EXISTS(SELECT 1 FROM members wm WHERE wm.user_id=u.id AND wm.workspace_id=scope.workspace_id) workspace_member,"
     "(SELECT id FROM activity WHERE user_id=?2 AND message_id=m.id AND read_at IS NULL) unread_activity,"
     "coalesce((SELECT enabled FROM thread_followers WHERE message_id=m.id AND user_id=?2),m.user_id=?2) followed,"
@@ -944,7 +944,11 @@ static void message_card(Buffer *b, sqlite3 *db, Json *m, const Context *c, Json
 #ifdef APP_HTML
         view_avatar(b,m,NULL);
 #else
-        avatar(b, str(m, "initials"), str(m, "color"), who);
+        if (!strcmp(str(m,"official_app"),"reminders")) {
+            bare_html_format(b,"<span class=\"avatar lavender app-avatar\">");
+            icon(b,"clock");
+            bare_html_format(b,"</span>");
+        } else avatar(b, str(m, "initials"), str(m, "color"), who);
 #endif
     }
     if (contact)

@@ -90,7 +90,7 @@ internal fun ChatIconButton(
 }
 
 @Composable
-internal fun ChatAvatar(person: ChatPerson, size: Dp = 36.dp, showPresence: Boolean = false) {
+internal fun ChatAvatar(person: ChatPerson, size: Dp = 36.dp, showPresence: Boolean = false, icon: ImageVector? = null) {
     val scheme = MaterialTheme.colorScheme
     val (background, foreground) = when (person.color) {
         "pink" -> Color(0xFFF8DCE9) to Color(0xFF873658)
@@ -106,15 +106,17 @@ internal fun ChatAvatar(person: ChatPerson, size: Dp = 36.dp, showPresence: Bool
             modifier = Modifier.matchParentSize().clip(RoundedCornerShape(9.dp)).background(background),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                initials(person.name),
-                color = foreground,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = (size.value * 0.37f).sp,
-                maxLines = 1,
-            )
-            if (person.avatarUrl.isNotBlank()) {
-                ChatPhoto(person.avatarUrl, Modifier.matchParentSize())
+            if (icon != null) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(size * 0.55f), tint = foreground)
+            } else {
+                Text(
+                    initials(person.name),
+                    color = foreground,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = (size.value * 0.37f).sp,
+                    maxLines = 1,
+                )
+                if (person.avatarUrl.isNotBlank()) ChatPhoto(person.avatarUrl, Modifier.matchParentSize())
             }
         }
         if (showPresence && person.presence.isNotBlank()) {

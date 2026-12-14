@@ -138,6 +138,7 @@ data class ChatMessage(
     val failure: String = "",
     val links: List<ChatLinkPreview> = emptyList(),
     val gif: ChatGif? = null,
+    val officialApp: String = "",
 )
 
 data class ChatTimeline(

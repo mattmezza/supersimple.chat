@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Reply
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -154,7 +155,8 @@ internal fun ChatMessageRow(
                         onClick = profile,
                     ),
             ) {
-                ChatAvatar(message.author, avatarSize)
+                val appIcon = if (message.officialApp == "reminders") Icons.Outlined.Schedule else null
+                ChatAvatar(message.author, avatarSize, icon = appIcon)
             }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 6.dp)) {

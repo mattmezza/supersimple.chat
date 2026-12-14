@@ -10,11 +10,13 @@
     ? `${person.profile_ws ? "/w/" + person.profile_ws : ""}/avatars/${user}?v=${person.avatar_version}`
     : "");
   const status = $derived(avatarStatus(person, now));
+  const reminder = $derived(person.official_app === "reminders");
 </script>
 
 <span class="avatar-wrap">
-  <span class="avatar {color}" title={person.name}>
-    {#if image}<img src={image} alt="" loading="lazy">{:else}{person.initials || "?"}{/if}
+  <span class="avatar {color}" class:app-avatar={reminder} title={person.name}>
+    {#if reminder}<i class="icon i-clock" aria-hidden="true"></i>
+    {:else if image}<img src={image} alt="" loading="lazy">{:else}{person.initials || "?"}{/if}
   </span>
   {#if presence}<span class="presence-indicator {presence}" title={presence} aria-label={presence} role="img"></span>{/if}
   {#if status.emoji}

@@ -11,11 +11,14 @@ void view_avatar(Buffer *b, Json *person, const char *presence)
     for (size_t i = 0; i < sizeof(options) / sizeof(*options); ++i)
         if (!strcmp(color, options[i]))
             allowed = options[i];
-    bare_html_format(b, "<span class=\"avatar-wrap\"><span class=\"avatar %s\" title=\"%s\">", allowed, str(person, "name"));
+    bool reminder = !strcmp(str(person,"official_app"),"reminders");
+    bare_html_format(b, "<span class=\"avatar-wrap\"><span class=\"avatar %s%s\" title=\"%s\">", allowed,
+        reminder ? " app-avatar" : "", str(person, "name"));
     const char *initials = str(person, "initials");
     Id avatar_user = val(person,"avatar_user") ? val(person,"avatar_user") : val(person,"id");
     Id version = val(person,"avatar_version");
-    if (avatar_user && version) {
+    if (reminder) view_icon(b, "clock");
+    else if (avatar_user && version) {
         Id workspace = val(person,"profile_ws");
         bare_html_format(b,"<img src=\"");
         if (workspace) bare_html_format(b,"/w/%lld",workspace);
