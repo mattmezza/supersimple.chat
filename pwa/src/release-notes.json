@@ -1,4 +1,14 @@
 {
+  "v0.18.1": {
+    "title": "Share GIFs across your workspace",
+    "summary": "Enable GIFs once for all channels and direct messages on web and Android, including new conversations.",
+    "improved": [
+      {
+        "title": "Choose where people can use GIFs",
+        "description": "After setting up GIFs, open Workspace settings, choose Apps, and set GIF access to All channels and DMs or Selected channels."
+      }
+    ]
+  },
   "v0.18.0": {
     "title": "Make channels work for you",
     "summary": "Browse apps for your workspace, bring updates into a channel, and share GIFs right from a conversation.",
