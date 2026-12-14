@@ -70,8 +70,11 @@
       <div class="message-body" data-source={m.body}>
         {#if m.gif}
           <figure class="klipy-message">
-            <img src={m.gif.url} width={m.gif.width} height={m.gif.height} alt={m.gif.title || "GIF from KLIPY"} loading="lazy" referrerpolicy="no-referrer">
-            <figcaption>{#if m.gif.credit}{m.gif.credit} <span aria-hidden="true">·</span> {/if}<small>Powered by KLIPY</small></figcaption>
+            <div class="klipy-media" style:--gif-width={m.gif.width} style:--gif-height={m.gif.height}>
+              <img src={m.gif.url} width={m.gif.width} height={m.gif.height} alt={m.gif.title || "GIF from KLIPY"} loading="lazy" referrerpolicy="no-referrer">
+              <small class="klipy-attribution">Powered by KLIPY</small>
+            </div>
+            {#if m.gif.credit}<figcaption>{m.gif.credit}</figcaption>{/if}
           </figure>
         {:else if recording}Saved by {m.name}{:else if conversion}New members can see the conversation’s history.{:else if channelNotice || membershipNotice}{m.body}{:else}{@html m.body_html}{/if}
       </div>

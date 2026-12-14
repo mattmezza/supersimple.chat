@@ -95,7 +95,7 @@
 </section>
 
 {#if picker}
-  <GifPicker initialQuery={selection?.term ?? term} {load} send={choose} confirmLabel="Use GIF"
+  <GifPicker initialQuery={selection?.term ?? term} {load} {choose}
     close={() => { picker = false; pickerButton?.focus({ preventScroll: true }); }} />
 {/if}
 

@@ -163,7 +163,9 @@ static void klipy_flows(app_state *state)
     bare_test_response_destroy(&answer);
     input.target="/w/1/c/1/timeline?read=0";
     assert(bare_test_request(&app,&input,&answer)==BARE_OK && answer.code==200);
-    assert(contains(answer.body,"<figure class=\"klipy-message\"><img src=") && !contains(answer.body,"href=\"https://static1.klipy.com/"));
+    assert(contains(answer.body,"<figure class=\"klipy-message\"><div class=\"klipy-media\"") &&
+           contains(answer.body,"<small class=\"klipy-attribution\">Powered by KLIPY</small></div><figcaption>creator</figcaption>") &&
+           !contains(answer.body,"href=\"https://static1.klipy.com/"));
     bare_test_response_destroy(&answer);
     assert(run_sql(db,"DELETE FROM messages WHERE nonce='test-gif-nonce';", ""));
     input.method=BARE_POST;

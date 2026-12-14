@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -47,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -204,11 +207,26 @@ internal fun ChatGifPicker(
     var retry by remember { mutableIntStateOf(0) }
     var choices by remember { mutableStateOf(emptyList<ChatGifChoice>()) }
     var shown by remember { mutableIntStateOf(GifBatchSize) }
-    var selection by remember { mutableStateOf<ChatGifChoice?>(null) }
-    var nonce by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(true) }
     var sending by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    val nonces = remember { mutableMapOf<ChatGifChoice, String>() }
+
+    fun select(choice: ChatGifChoice) {
+        if (busy || sending) return
+        if (onChoose != null) {
+            onChoose(choice, loadedQuery)
+            onDismiss()
+            return
+        }
+        sending = true
+        error = ""
+        val nonce = nonces.getOrPut(choice) { UUID.randomUUID().toString() }
+        onAction(ChatAction.SendGif(scope, choice, loadedQuery, nonce) { sent ->
+            sending = false
+            if (sent) onDismiss() else error = "Couldn’t send this GIF. Choose it again to retry."
+        })
+    }
 
     LaunchedEffect(api, path, query, page, retry) {
         busy = true
@@ -249,24 +267,19 @@ internal fun ChatGifPicker(
                 }
                 OutlinedTextField(
                     query, { value ->
-                        if (value.length <= 160) {
+                        if (value != query && value.length <= 160) {
+                            busy = true
                             query = value
                             page = 1
-                            selection = null
                         }
                     },
                     modifier = Modifier.fillMaxWidth().focusRequester(focus),
                     label = { Text("Search KLIPY") }, singleLine = true, enabled = !sending,
                 )
                 LaunchedEffect(Unit) { focus.requestFocus() }
-                val selected = selection
-                if (selected != null) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                        KlipyImage(selected.gif.url, selected.gif.title.ifBlank { "GIF from KLIPY" },
-                            Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 240.dp), ContentScale.Fit)
-                        if (selected.gif.credit.isNotBlank()) Text(selected.gif.credit, style = MaterialTheme.typography.labelSmall)
-                    }
-                } else if (choices.isNotEmpty()) {
+                if (onChoose == null) Text("Choose a GIF to send it.",
+                    color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                if (choices.isNotEmpty()) {
                     BoxWithConstraints(Modifier.fillMaxWidth().weight(1f, fill = false)) {
                         val gap = 6.dp
                         val tileWidth = (maxWidth - gap * (GifColumns - 1)) / GifColumns
@@ -277,13 +290,11 @@ internal fun ChatGifPicker(
                             horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(gap),
                         ) {
                             items(choices.take(shown)) { choice ->
-                                KlipyImage(choice.preview, choice.gif.title.ifBlank { "Select GIF" },
+                                val label = if (onChoose == null) "Send ${choice.gif.title.ifBlank { "GIF" }}"
+                                    else choice.gif.title.ifBlank { "Select GIF" }
+                                KlipyImage(choice.preview, label,
                                     Modifier.fillMaxWidth().aspectRatio(GifTileRatio).clip(RoundedCornerShape(8.dp))
-                                        .background(colors.surfaceContainer).clickable(enabled = !busy) {
-                                            selection = choice
-                                            nonce = UUID.randomUUID().toString()
-                                            error = ""
-                                        },
+                                        .background(colors.surfaceContainer).clickable(enabled = !busy && !sending) { select(choice) },
                                     ContentScale.Fit,
                                 )
                             }
@@ -292,31 +303,17 @@ internal fun ChatGifPicker(
                 }
                 when {
                     busy -> Text("Loading GIFs…")
+                    sending -> Text("Sending GIF…")
                     error.isNotBlank() -> {
                         Text(error, color = MaterialTheme.colorScheme.error)
-                        if (selected == null) TextButton({ retry++ }) { Text("Try again") }
+                        if (choices.isEmpty() || page == next) TextButton({ retry++ }) { Text("Try again") }
                     }
-                    selected == null && choices.isEmpty() -> Text("No GIFs found.")
+                    choices.isEmpty() -> Text("No GIFs found.")
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     KlipyAttribution(modifier = Modifier.weight(1f))
-                    if (selected != null) {
-                        TextButton({ selection = null }, enabled = !sending) { Text("Back") }
-                        Button(enabled = !sending, onClick = {
-                            if (onChoose != null) {
-                                onChoose(selected, loadedQuery)
-                                onDismiss()
-                            } else {
-                                sending = true
-                                error = ""
-                                onAction(ChatAction.SendGif(scope, selected, loadedQuery, nonce) { sent ->
-                                    sending = false
-                                    if (sent) onDismiss() else error = "Couldn’t send this GIF. Try again."
-                                })
-                            }
-                        }) { Text(if (sending) "Sending…" else if (onChoose != null) "Use GIF" else "Send GIF") }
-                    } else if (error.isBlank() && (shown < choices.size || next > 0)) {
-                        TextButton(enabled = !busy, onClick = {
+                    if (shown < choices.size || (next > 0 && page != next)) {
+                        TextButton(enabled = !busy && !sending, onClick = {
                             if (shown < choices.size) {
                                 val firstNew = shown
                                 shown += GifBatchSize
@@ -335,13 +332,26 @@ internal fun ChatGifPicker(
 
 @Composable
 internal fun ChatGifCard(gif: ChatGif, preview: Boolean) {
+    val title = gif.title.ifBlank { "GIF from KLIPY" }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (preview) {
-            val aspect = (gif.width.toFloat() / gif.height.coerceAtLeast(1)).coerceIn(.65f, 2.5f)
-            KlipyImage(gif.url, gif.title.ifBlank { "GIF from KLIPY" },
-                Modifier.widthIn(max = 256.dp).fillMaxWidth().aspectRatio(aspect).clip(RoundedCornerShape(8.dp)), ContentScale.Fit)
-        } else Text(gif.title.ifBlank { "GIF from KLIPY" }, style = MaterialTheme.typography.bodyMedium)
-        KlipyAttribution(gif.credit)
+            val aspect = gif.width.coerceAtLeast(1).toFloat() / gif.height.coerceAtLeast(1)
+            BoxWithConstraints {
+                val width = minOf(maxWidth, 256.dp, 320.dp * aspect)
+                Box(Modifier.width(width).aspectRatio(aspect).clip(RoundedCornerShape(8.dp))) {
+                    KlipyImage(gif.url, title, Modifier.matchParentSize(), ContentScale.Fit)
+                    Text("Powered by KLIPY", Modifier.align(Alignment.BottomEnd).padding(4.dp)
+                        .clip(RoundedCornerShape(3.dp)).background(Color.Black.copy(alpha = .6f))
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                        color = Color.White, fontSize = 8.sp, lineHeight = 9.sp)
+                }
+            }
+            if (gif.credit.isNotBlank()) Text(gif.credit, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall)
+        } else {
+            Text(title, style = MaterialTheme.typography.bodyMedium)
+            KlipyAttribution(gif.credit)
+        }
     }
 }
 

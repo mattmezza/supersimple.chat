@@ -2718,7 +2718,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     assert.deepEqual(browseRequests,[1,2]);
     await gifPicker.getByRole('searchbox').fill('celebration');
     await gifPicker.getByRole('button',{name:'Celebration GIF'}).click();
-    await gifPicker.getByRole('button',{name:'Use GIF'}).click();
+    await gifPicker.waitFor({state:'hidden',...timeout});
     await gifPreview.getByRole('img',{name:'Celebration GIF'}).waitFor(timeout);
     assert.deepEqual(gifSends,[]);
     await gifPreview.getByRole('button',{name:'Send GIF'}).click();
@@ -2727,6 +2727,29 @@ with sqlite3.connect(sys.argv[1]) as db:
     assert.deepEqual(gifSends[0].gif,selectedGif.gif);
     assert.equal(gifSends[0].q,'celebration');
     assert.equal(gifSends[0].signature,selectedGif.signature);
+
+    await owner.locator('#composer').getByRole('button',{name:'Add a GIF'}).click();
+    await gifPicker.getByRole('button',{name:'Send Applause',exact:true}).click();
+    await gifPicker.waitFor({state:'hidden',...timeout});
+    assert.equal(gifSends.length,2);
+    assert.deepEqual(gifSends[1].gif,gifChoices[0].gif);
+
+    const attributionMessage=await json(owner,secondPath+`/c/${secondGeneral}/messages/send`,{body:'GIF attribution fixture'});
+    execFileSync('python3',['-c',`import sqlite3,sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute('UPDATE messages SET klipy_gif=? WHERE id=?',(sys.argv[2],sys.argv[3]))`,
+        env.BARE_DB,JSON.stringify(selectedGif.gif),String(attributionMessage.id)]);
+    await owner.reload();
+    const sharedGif=owner.locator('#timeline .klipy-message');
+    const attribution=sharedGif.getByText('Powered by KLIPY',{exact:true});
+    await attribution.waitFor(timeout);
+    const [mediaBox,creditBox]=await Promise.all([sharedGif.getByRole('img').boundingBox(),attribution.boundingBox()]);
+    assert.ok(mediaBox.x+mediaBox.width-creditBox.x-creditBox.width>=0 &&
+        mediaBox.x+mediaBox.width-creditBox.x-creditBox.width<=5);
+    assert.ok(mediaBox.y+mediaBox.height-creditBox.y-creditBox.height>=0 &&
+        mediaBox.y+mediaBox.height-creditBox.y-creditBox.height<=5);
+    assert.ok(await attribution.evaluate(credit=>parseFloat(getComputedStyle(credit).fontSize))<10);
+    assert.equal(await sharedGif.locator('a').count(),0);
 
     await post(owner,'/gif no matches');
     await gifPreview.getByText('No GIFs found.').waitFor(timeout);

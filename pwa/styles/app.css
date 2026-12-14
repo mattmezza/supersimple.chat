@@ -1121,9 +1121,28 @@ a {
   display: none;
 }
 .klipy-message { margin: .35rem 0; }
-.klipy-message img { display: block; width: auto; height: auto; max-width: min(100%, 22rem); max-height: 18rem; border-radius: .5rem; }
+.klipy-media {
+  position: relative;
+  width: min(100%, 22rem, calc(var(--gif-width) * 1px), calc(18rem * var(--gif-width) / var(--gif-height)));
+  border-radius: .5rem;
+  overflow: hidden;
+  white-space: normal;
+}
+.klipy-media img { display: block; width: 100%; height: auto; }
+.klipy-attribution {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  max-width: calc(100% - 8px);
+  padding: 2px 4px;
+  border-radius: 3px;
+  color: white;
+  background: #0009;
+  font-size: .55rem;
+  line-height: 1.15;
+  text-align: right;
+}
 .klipy-message figcaption { margin-top: .25rem; color: var(--muted); font-size: .75rem; }
-.klipy-message figcaption small { font-size: .6875rem; }
 .message-body a {
   color: var(--brand-ink);
   text-underline-offset: 2px;
