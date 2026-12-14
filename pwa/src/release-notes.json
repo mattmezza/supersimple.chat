@@ -1,4 +1,46 @@
 {
+  "v0.18.0": {
+    "title": "Make channels work for you",
+    "summary": "Browse apps for your workspace, bring updates into a channel, and share GIFs right from a conversation.",
+    "new": [
+      {
+        "title": "Find and manage apps",
+        "description": "Open Apps to browse the catalog. Each channel has an overview with a settings page for each app. Workspace admins can choose who installs apps and review requests."
+      },
+      {
+        "title": "Bring updates into a channel",
+        "description": "Follow RSS feeds to post new articles automatically, or use incoming webhooks to receive messages from other services."
+      },
+      {
+        "title": "Schedule reminders with /remind",
+        "description": "Set a private reminder for tomorrow or schedule a channel message that repeats every weekday. Open Reminders in a channel to review and cancel upcoming reminders."
+      },
+      {
+        "title": "Find the right GIF",
+        "description": "Once your workspace admin sets up GIFs, use /gif to preview one privately before sending it. Shuffle the preview or browse the results to pick another."
+      }
+    ]
+  },
+  "android-v0.2.0": {
+    "title": "Share GIFs and find your channel apps",
+    "summary": "Send a GIF from the composer, recognize reminders at a glance, and open a channel’s app settings from Android.",
+    "new": [
+      {
+        "title": "Find and share GIFs",
+        "description": "Once your workspace admin sets up GIFs, tap GIF in the composer to browse, or use /gif to see a private preview you can shuffle before sending."
+      },
+      {
+        "title": "Open channel app settings",
+        "description": "Tap Apps in this channel from channel details to browse and manage apps in your browser."
+      }
+    ],
+    "improved": [
+      {
+        "title": "Recognize reminder messages",
+        "description": "Reminders have a clock icon in the conversation."
+      }
+    ]
+  },
   "v0.17.2": {
     "title": "Find activity by workspace",
     "summary": "Activity opens to your current workspace. Use the Workspace filter to switch to another workspace or see them all.",
