@@ -22,6 +22,11 @@ static const OfficialApp *find_app(const char *key)
     return NULL;
 }
 
+bool official_app_exists(const char *key)
+{
+    return find_app(key) != NULL;
+}
+
 static bool available(const Context *c, const OfficialApp *app)
 {
     return strcmp(app->key, "gifs") || klipy_available(c->db, c->workspace);

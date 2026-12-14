@@ -1,4 +1,5 @@
 import { flushSync, mount, unmount } from "svelte";
+import { screenLocation } from "../navigation.js";
 import ChannelResources from "./ChannelResources.svelte";
 import Drawer from "./Drawer.svelte";
 import MembersDialog from "./MembersDialog.svelte";
@@ -344,10 +345,15 @@ export function createPanels(ui) {
     };
   }
 
-  function apps(channel = 0, options) {
+  function apps(channel = 0, app = "", options) {
     const route = workspacePath() + (channel ? `/c/${channel}` : "") + "/apps";
     return page("apps", import("./AppCatalog.svelte"), signal => api(route, undefined, { signal }),
-      { ...options, params: { channel } }, catalogProps(route, channel));
+      { ...options, params: { channel, app } }, {
+        ...catalogProps(route, channel), selectedApp: app,
+        appLink: (room, selected = "") => screenLocation(key(), "apps", null, { channel: room, app: selected }),
+        workspaceSettingsLink: screenLocation(key(), "settings", null, { tab: "apps" }),
+        showWorkspaceSettings: () => settings("apps"),
+      });
   }
 
   function settings(tab = "general", options) {

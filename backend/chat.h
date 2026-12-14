@@ -225,6 +225,7 @@ Json *push_activity_rows(sqlite3 *, Id, Id, Id, bool native);
 bare_response *bot_channels(bare_request *);
 bare_response *bot_messages(bare_request *);
 bare_response *bot_manage(bare_request *);
+bool official_app_exists(const char *key);
 bool official_app_installed(sqlite3 *, Id workspace, const char *app_key);
 bool official_app_enabled(sqlite3 *, Id workspace, Id channel, const char *app_key);
 bare_response *official_apps(bare_request *);

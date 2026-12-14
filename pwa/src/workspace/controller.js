@@ -2921,7 +2921,7 @@ async function openLocation(params) {
     ...options, filters: { q: params.get("q") || "", after: +params.get("after") || 0 },
   });
   else if (view === "bots") await panels.bots(+params.get("bot") || 0, +params.get("after") || 0, options);
-  else if (view === "apps") await panels.apps(+params.get("channel") || 0, options);
+  else if (view === "apps") await panels.apps(+params.get("channel") || 0, params.get("app") || "", options);
   else if (view === "analytics") await panels.analytics(params.get("scope") || "workspace", +params.get("days") || 30, options);
   else if (!c) {
     const id = dmSession?.previous ?? state.channel;

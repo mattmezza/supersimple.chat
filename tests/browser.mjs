@@ -2627,8 +2627,14 @@ with sqlite3.connect(sys.argv[1]) as db:
     await owner.waitForURL(url=>url.pathname.startsWith(secondHome+'/'));
     await dot.waitFor({state:'hidden',...timeout});
 
-    await owner.goto(base+secondHome+'/settings/apps');
+    const channelAppsUrl=secondHome+`/apps?channel=${secondGeneral}`;
+    const channelAppUrl=app=>secondHome+`/apps/${app}?channel=${secondGeneral}`;
     const gifApp=owner.locator('[data-app="gifs"]');
+    await owner.goto(base+channelAppUrl('gifs'));
+    await owner.getByRole('heading',{name:'GIFs',level:1}).waitFor(timeout);
+    await gifApp.getByText('Requires setup',{exact:true}).waitFor(timeout);
+    await owner.getByRole('link',{name:'Open workspace settings'}).click();
+    await owner.waitForURL('**/settings/apps');
     await gifApp.getByText('Requires setup',{exact:true}).waitFor(timeout);
     assert.equal(await gifApp.getByRole('button',{name:'Install',exact:true}).count(),0);
     await gifApp.getByRole('button',{name:'Set up',exact:true}).click();
@@ -2644,11 +2650,43 @@ with sqlite3.connect(sys.argv[1]) as db:
     assert.ok(configuredGif.available && !configuredGif.installed && !configuredGif.enabled);
     await gifApp.getByRole('button',{name:'GIF settings',exact:true}).click();
     assert.equal(await gifApp.getByLabel('New Klipy API key',{exact:true}).inputValue(),'');
-    await owner.goto(base+secondHome+`/apps?channel=${secondGeneral}`);
+    await owner.goto(base+channelAppsUrl);
     await owner.locator('[data-app="reminders"]').getByText('Enabled in this channel',{exact:true}).waitFor(timeout);
     assert.equal(await owner.locator('[data-app="polls"]').count(),0);
+    assert.equal(await owner.getByLabel('Reminder message').count(),0);
+    assert.equal(await owner.getByRole('button',{name:'Install and enable',exact:true}).count(),0);
+
+    await owner.getByRole('link',{name:/^Reminders/}).click();
+    await owner.waitForURL(base+channelAppUrl('reminders'));
+    await owner.getByRole('heading',{name:'Reminders',level:1}).waitFor(timeout);
+    await owner.reload();
+    await owner.getByLabel('Reminder message').fill('Review the channel agenda');
+    await owner.getByLabel('Date and time').fill(new Date(Date.now()+2*86400000).toISOString().slice(0,16));
+    await owner.getByLabel('Repeat',{exact:true}).selectOption('weekdays');
+    await owner.getByRole('button',{name:'Schedule reminder',exact:true}).click();
+    const upcoming=owner.getByRole('list',{name:'Channel reminders'});
+    await upcoming.getByText('Review the channel agenda',{exact:true}).waitFor(timeout);
+    assert.match(await upcoming.innerText(),/Weekdays/);
+    await upcoming.getByRole('button',{name:'Cancel reminder',exact:true}).click();
+    await owner.getByRole('dialog',{name:'Cancel reminder'}).getByRole('button',{name:'Cancel reminder',exact:true}).click();
+    await owner.getByText('No upcoming reminders in this channel.').waitFor(timeout);
+    await owner.getByRole('button',{name:'Disable in channel',exact:true}).click();
+    await owner.getByRole('dialog',{name:'Disable reminders in this channel?'}).getByRole('button',{name:'Disable reminders',exact:true}).click();
+    await owner.getByText('Disabled in this channel',{exact:true}).waitFor(timeout);
+    assert.equal(await owner.getByLabel('Reminder message').count(),0);
+    await owner.getByRole('button',{name:'Enable in channel',exact:true}).click();
+    await owner.getByLabel('Reminder message').waitFor(timeout);
+    await owner.goBack();
+    await owner.waitForURL(base+channelAppsUrl);
+    await owner.getByRole('heading',{name:'Apps in #general',level:1}).waitFor(timeout);
+    assert.equal((await owner.request.get(base+channelAppUrl('unknown'))).status(),404);
+    assert.equal((await owner.request.get(base+secondHome+'/apps/reminders')).status(),404);
+
+    await gifApp.getByRole('link',{name:/^GIFs/}).click();
+    await owner.waitForURL(base+channelAppUrl('gifs'));
     await gifApp.getByRole('button',{name:'Install and enable',exact:true}).click();
     await gifApp.getByText('Enabled in this channel',{exact:true}).waitFor(timeout);
+    await owner.getByRole('link',{name:'Apps in #general',exact:true}).click();
     await owner.getByRole('button',{name:'Back to channel',exact:true}).click();
     const gifChoice=(slug,title)=>{
         const url=`https://static.klipy.com/${slug}.gif`;
@@ -2737,8 +2775,9 @@ with sqlite3.connect(sys.argv[1]) as db:
     const attributionMessage=await json(owner,secondPath+`/c/${secondGeneral}/messages/send`,{body:'GIF attribution fixture'});
     execFileSync('python3',['-c',`import sqlite3,sys
 with sqlite3.connect(sys.argv[1]) as db:
-    db.execute('UPDATE messages SET klipy_gif=? WHERE id=?',(sys.argv[2],sys.argv[3]))`,
-        env.BARE_DB,JSON.stringify(selectedGif.gif),String(attributionMessage.id)]);
+    db.execute('UPDATE messages SET klipy_gif=? WHERE id=?',(sys.argv[2],sys.argv[3]))
+    db.execute("INSERT INTO messages(channel_id,official_app,original_author,body,source_body) VALUES(?,'reminders','Reminders','Reminder avatar fixture','Reminder avatar fixture')",(sys.argv[4],))`,
+        env.BARE_DB,JSON.stringify(selectedGif.gif),String(attributionMessage.id),String(secondGeneral)]);
     await owner.reload();
     const sharedGif=owner.locator('#timeline .klipy-message');
     const attribution=sharedGif.getByText('Powered by KLIPY',{exact:true});
@@ -2750,6 +2789,9 @@ with sqlite3.connect(sys.argv[1]) as db:
         mediaBox.y+mediaBox.height-creditBox.y-creditBox.height<=5);
     assert.ok(await attribution.evaluate(credit=>parseFloat(getComputedStyle(credit).fontSize))<10);
     assert.equal(await sharedGif.locator('a').count(),0);
+    const reminderMessage=owner.locator('#timeline [data-author="Reminders"]').filter({hasText:'Reminder avatar fixture'});
+    await reminderMessage.locator('.avatar .i-clock').waitFor(timeout);
+    await reminderMessage.getByText('Bot',{exact:true}).waitFor(timeout);
 
     await post(owner,'/gif no matches');
     await gifPreview.getByText('No GIFs found.').waitFor(timeout);

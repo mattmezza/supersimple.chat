@@ -1,5 +1,6 @@
 <script>
   import { onMount } from "svelte";
+  import DataBox from "./DataBox.svelte";
   import Icon from "./Icon.svelte";
   import Loading from "../workspace/Loading.svelte";
 
@@ -50,7 +51,12 @@
   }
 </script>
 
-<div class="app-configuration">
+<DataBox title={rss ? "Feeds in this channel" : "Upcoming reminders"}>
+  {#snippet actions()}
+    {#if rss && configuration?.entries.some(entry => entry.status !== "active")}
+      <button type="button" class="secondary" disabled={busy} onclick={() => load()}><Icon name="rotate-ccw"/> Refresh feeds</button>
+    {/if}
+  {/snippet}
   {#if error}
     <p role="alert">{error}</p>
     {#if !configuration}<button class="secondary" type="button" onclick={() => load()}>Try again</button>{/if}
@@ -77,41 +83,50 @@
           </li>
         {/each}
       </ul>
-      {#if rss && configuration.entries.some(entry => entry.status !== "active")}
-        <button type="button" class="secondary" disabled={busy} onclick={() => load()}><Icon name="rotate-ccw"/> Refresh feeds</button>
-      {/if}
     {:else}
       <p>{rss ? "No feeds in this channel yet." : "No upcoming reminders in this channel."}</p>
     {/if}
-    {#if configuration.can_create}
-      <form class="form-stack" onsubmit={create}>
-        {#if rss}
-          <label>Feed URL<input name="url" type="url" required maxlength="2048" placeholder="https://example.com/feed.xml" /></label>
-        {:else}
-          <label>Reminder message<textarea name="body" required maxlength="2000" rows="2"></textarea></label>
+  {:else if !error}
+    <Loading label={rss ? "Loading feeds…" : "Loading reminders…"} />
+  {/if}
+</DataBox>
+
+{#if configuration?.can_create}
+  <DataBox title={rss ? "Add a feed" : "Schedule a reminder"}>
+    <form class="form-stack" onsubmit={create}>
+      {#if rss}
+        <label>Feed URL<input name="url" type="url" required maxlength="2048" placeholder="https://example.com/feed.xml" /></label>
+      {:else}
+        <label>Reminder message<textarea name="body" required maxlength="2000" rows="3"></textarea></label>
+        <div class="reminder-timing">
           <label>Date and time<input name="due" type="datetime-local" required /></label>
           <label>Repeat<select name="repeat">
             <option value="">Does not repeat</option>
             {#each Object.entries(repeats) as [value, label]}<option {value}>{label}</option>{/each}
           </select></label>
-        {/if}
-        <button class="primary" type="submit" disabled={busy}><Icon name="plus"/> {rss ? "Add feed" : "Schedule reminder"}</button>
-      </form>
-    {/if}
-  {:else if !error}
-    <Loading label={rss ? "Loading feeds…" : "Loading reminders…"} />
-  {/if}
-</div>
+        </div>
+      {/if}
+      <button class="primary" type="submit" disabled={busy}><Icon name="plus"/> {rss ? "Add feed" : "Schedule reminder"}</button>
+    </form>
+  </DataBox>
+{/if}
 
 <style>
-  .app-configuration { display: grid; gap: 12px; }
   p, ul { margin: 0; }
-  ul { display: grid; gap: 8px; padding: 0; list-style: none; }
-  li { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
+  ul { padding: 0; list-style: none; }
+  li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; }
+  li + li { border-top: 1px solid var(--line); }
   li div { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
-  small { display: block; color: var(--muted); }
-  form { max-width: 530px; }
+  small { display: block; margin-top: 2px; color: var(--muted); }
+  [role="alert"] { color: var(--danger); }
+  form.form-stack { max-width: 36rem; }
+  .reminder-timing { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+  .reminder-timing label { min-width: 0; }
+  .reminder-timing :is(input, select) { width: 100%; min-width: 0; max-width: none; }
   button { justify-self: start; }
   li button { flex: none; }
-  @media (max-width: 500px) { li { flex-wrap: wrap; } }
+  @media (max-width: 500px) {
+    li { flex-wrap: wrap; }
+    .reminder-timing { grid-template-columns: minmax(0, 1fr); }
+  }
 </style>

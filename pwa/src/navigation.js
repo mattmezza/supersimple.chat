@@ -13,7 +13,7 @@ export function readLocation(value, workspaces) {
   if (!match) return params;
   const [, key, screen, selection] = match;
   const workspace = workspaces.find((work) => work.url_key === key);
-  for (const name of ["w", "view", "tab", "user", "profile", "scope"]) params.delete(name);
+  for (const name of ["w", "view", "tab", "user", "profile", "scope", "app"]) params.delete(name);
   if (screen !== "analytics" || selection !== "channel") params.delete("c");
   if (workspace) params.set("w", workspace.id);
   if (screen === "channel" || (screen === "dm" && selection)) {
@@ -25,6 +25,7 @@ export function readLocation(value, workspaces) {
     if (selection && screen === "profile") params.set("profile", selection);
     if (selection && ["preferences", "settings"].includes(screen)) params.set("tab", selection);
     if (selection && screen === "analytics") params.set("scope", selection);
+    if (selection && screen === "apps") params.set("app", selection);
   }
   return params;
 }
@@ -32,7 +33,7 @@ export function readLocation(value, workspaces) {
 export function screenLocation(key, view, channel, extra) {
   const params = new URLSearchParams();
   let path = key ? `/app/${key}` : "/";
-  const { tab, profile, scope, ...filters } = extra;
+  const { tab, profile, scope, app, ...filters } = extra;
   if (key) {
     if (view === "chat" && channel) {
       const slug = /^[a-z0-9][a-z0-9_-]{0,79}$/.test(channel.slug) ? `-${channel.slug}` : "";
@@ -42,6 +43,7 @@ export function screenLocation(key, view, channel, extra) {
     } else if (view !== "chat") {
       path += `/${view === "dms" ? "dm" : view}`;
       if (view === "profile" && profile) path += `/${profile}`;
+      if (view === "apps" && app) path += `/${app}`;
       if (["settings", "preferences"].includes(view) && tab) path += `/${tab}`;
       if (view === "analytics" && scope) {
         path += `/${scope}`;
