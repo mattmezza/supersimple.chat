@@ -25,7 +25,8 @@ static bare_status klipy_fixture(void *context, const bare_request *r, const bar
         response="{\"result\":true,\"data\":{\"has_next\":true,\"data\":["
             "{\"slug\":\"approved-slug\",\"type\":\"gif\",\"title\":\"Nice work\",\"username\":\"creator\","
             "\"file\":{\"md\":{\"gif\":{\"url\":\"https://static1.klipy.com/gif.gif?a=1&b=2\",\"width\":240,\"height\":180}},"
-            "\"sm\":{\"gif\":{\"url\":\"https://static.klipy.com/small.gif\",\"width\":120,\"height\":90}}}}]}}";
+            "\"sm\":{\"gif\":{\"url\":\"https://static.klipy.com/small.gif\",\"width\":120,\"height\":90},"
+            "\"jpg\":{\"url\":\"https://static.klipy.com/still.jpg\",\"width\":120,\"height\":90}}}}]}}";
     } else {
         assert(call->method==BARE_POST && fixture->rotated &&
                !strcmp(call->target,"/api/v1/rotated-fixture-key/gifs/share/approved-slug"));
@@ -169,14 +170,16 @@ static void klipy_flows(app_state *state)
     input.body=(bare_str){0};
     assert(bare_test_request(&app,&input,&answer)==BARE_OK && answer.code==200 && fixture.searches==1);
     assert(!contains(answer.body,"fixture-key") && !contains(answer.body,fixture.customer));
+    assert(contains(answer.body,"still.jpg") && !contains(answer.body,"\"poster\""));
     bare_test_response_destroy(&answer);
-    input.target="/w/1/c/1/gifs?q=nice%20work&page=1";
+    input.target="/w/1/c/1/gifs?q=nice%20work&page=1&poster=1";
     assert(bare_test_request(&app,&input,&answer)==BARE_OK && answer.code==200 && fixture.searches==2);
     Json *choices=read_json(answer.body);
     bare_test_response_destroy(&answer);
     assert(val(choices,"next")==2);
     Json *choice=json_object_array_get_idx(item(choices,"items"),0), *gif=item(choice,"gif");
     assert(!strcmp(str(gif,"credit"),"creator"));
+    assert(!strcmp(str(gif,"poster"),"https://static.klipy.com/still.jpg"));
     add_text(choice,"q","nice work");
     add_text(choice,"nonce","test-gif-nonce");
     input.method=BARE_POST;

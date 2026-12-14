@@ -45,7 +45,7 @@ import chat.supersimple.app.chat.ChatIconButton
 import chat.supersimple.app.chat.ChatKind
 import chat.supersimple.app.chat.ChatPerson
 import chat.supersimple.app.data.ChatApi
-import chat.supersimple.app.data.resolvedPresence
+import chat.supersimple.app.data.person
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -53,7 +53,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 @Composable
-internal fun RecipientPanel(workspace: Long, api: ChatApi, open: (Long) -> Unit) {
+internal fun RecipientPanel(workspace: Long, api: ChatApi, self: ChatPerson?, open: (Long) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var pickedIds by rememberSaveable { mutableStateOf(longArrayOf()) }
     var pickedNames by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
@@ -83,6 +83,29 @@ internal fun RecipientPanel(workspace: Long, api: ChatApi, open: (Long) -> Unit)
         }
     }
     Column(Modifier.fillMaxSize()) {
+        if (self != null && self.id > 0 && pickedIds.isEmpty()) {
+            PanelRow(
+                "Message yourself", "Keep notes and files for yourself",
+                onClick = if (busy) null else ({
+                    busy = true
+                    error = ""
+                    coroutine.launch {
+                        try {
+                            val result = api.post("/w/$workspace/settings/dm", panelObject("user" to self.id))
+                            open(result.getLong("id"))
+                        } catch (problem: CancellationException) {
+                            throw problem
+                        } catch (problem: Exception) {
+                            error = problem.localizedMessage ?: "Couldn’t open your personal conversation."
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }),
+                leading = { ChatAvatar(self) },
+                trailing = { Icon(Icons.Outlined.ChevronRight, null) },
+            )
+        }
         PanelSearch(query, { query = it.take(80) }, "Find a teammate")
         if (pickedIds.isNotEmpty()) {
             Row(
@@ -203,7 +226,7 @@ internal fun NewChannelPanel(workspace: Long, api: ChatApi, open: (Long) -> Unit
             isError = name.isNotEmpty() && !valid,
         )
         OutlinedTextField(
-            topic, { topic = it.take(500) },
+            topic, { topic = it.take(300) },
             modifier = Modifier.fillMaxWidth(),
             label = { Text("Description") },
             minLines = 2,
@@ -346,17 +369,7 @@ internal fun JSONObject.directoryPerson(api: ChatApi, workspace: Long, preferDis
     val profileWorkspace = optLong("profile_ws", workspace).takeIf { it > 0 } ?: workspace
     val realName = panelText("name", "Teammate")
     val name = if (preferDisplay) panelText("display_name", realName) else realName
-    val version = optLong("avatar_version")
-    return ChatPerson(
-        id, name,
-        avatarUrl = if (version > 0) api.url("/w/$profileWorkspace/avatars/$id?v=$version") else "",
-        color = panelText("color"),
-        presence = resolvedPresence(),
-        statusEmoji = panelText("status_emoji").takeIf {
-            val until = optLong("status_until")
-            until == 0L || until > System.currentTimeMillis() / 1000
-        }.orEmpty(),
-    )
+    return api.person(this, profileWorkspace, id).copy(name = name)
 }
 
 internal fun JSONObject.directoryConversation(api: ChatApi, workspace: Long): ChatConversation {
@@ -366,16 +379,7 @@ internal fun JSONObject.directoryConversation(api: ChatApi, workspace: Long): Ch
         "private" -> ChatKind.Private
         else -> ChatKind.Channel
     }
-    val avatarId = optLong("avatar_user")
-    val avatar = if (avatarId > 0) {
-        val version = optLong("avatar_version")
-        ChatPerson(
-            avatarId, name,
-            avatarUrl = if (version > 0) api.url("/w/$workspace/avatars/$avatarId?v=$version") else "",
-            color = panelText("color"),
-            presence = resolvedPresence(),
-        )
-    } else null
+    val avatar = optLong("avatar_user").takeIf { it > 0 }?.let { api.person(this, workspace, it).copy(name = name) }
     return ChatConversation(
         id = optLong("id"), name = name, kind = kind, topic = panelText("topic"),
         joined = panelFlag("joined"), directPerson = avatar,

@@ -23,7 +23,7 @@ async function freePort() {
 const port=await freePort();
 const base=`http://127.0.0.1:${port}`;
 env.BARE_LISTEN=`127.0.0.1:${port}`;
-const defaultVideocalls=resolve('build/videocalls-v020/videocalls-linux-'+(process.arch==='arm64'?'arm64':'amd64'));
+const defaultVideocalls=resolve('build/videocalls-v030/videocalls-linux-'+(process.arch==='arm64'?'arm64':'amd64'));
 const videocalls=process.env.SSC_TEST_VIDEOCALLS || (existsSync(defaultVideocalls) && defaultVideocalls);
 let callServer, controlProxy, callServerLog='';
 if (videocalls) {
@@ -80,9 +80,11 @@ const startup=await Promise.race([
 startupWait.abort();
 assert.match(startup,/listening/);
 const realScreen=process.env.CHAT_NATIVE_SCREEN==='1';
+const testGpuEffects=process.env.SSC_TEST_CALL_GPU==='1';
 const browser=await chromium.launch({channel:'chromium',headless:!realScreen,
     args:['--no-sandbox','--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream',
-        '--autoplay-policy=no-user-gesture-required','--auto-select-desktop-capture-source=Entire screen']});
+        '--autoplay-policy=no-user-gesture-required','--auto-select-desktop-capture-source=Entire screen',
+        ...(testGpuEffects ? ['--enable-gpu','--use-gl=angle','--use-angle=gl'] : [])]});
 const errors=[];
 const contexts=[];
 const timeout={timeout:15_000};
@@ -275,6 +277,7 @@ workflows: try {
         const room=(await json(owner,callPath+'start',{mode:'video'})).room;
         const info=await json(owner,callPath+'info?room='+room);
         assert.ok(info.thread>0);
+        assert.equal(info.mirror_local_video,true);
         await guest.locator('.call-history').getByText('Video call started',{exact:true}).waitFor(timeout);
         assert.equal(await guest.locator('.call-history [data-room="'+room+'"]').count(),1);
         await guest.context().setOffline(true);
@@ -339,9 +342,20 @@ workflows: try {
         const cameraId=await cameraDevices.locator('option[value]:not([value=""])').first().getAttribute('value');
         await cameraDevices.selectOption(cameraId);
         const background=ownerCall.getByLabel('Camera background');
+        const backendAsset=testGpuEffects ? 'background-gpu.mjs' : 'tfjs-backend-wasm-simd.wasm';
+        let wasmLoaded=false;
+        owner.on('request',request=>{
+            if (new URL(request.url()).pathname.endsWith('/tfjs-backend-wasm-simd.wasm')) wasmLoaded=true;
+        });
+        if (!testGpuEffects) {
+            await owner.route('**/background-gpu.mjs',route=>route.fulfill({
+                contentType:'text/javascript',
+                body:'export function startGpuEffects() { throw new Error("WebGL2 unavailable in this test"); }',
+            }));
+        }
         await Promise.all([
             owner.waitForResponse(response=>response.ok() &&
-                new URL(response.url()).pathname.endsWith('/tfjs-backend-wasm-simd.wasm')),
+                new URL(response.url()).pathname.endsWith('/'+backendAsset)),
             background.selectOption('portrait'),
         ]);
         for (const effect of ['portrait','off','standard']) {
@@ -353,6 +367,10 @@ workflows: try {
         }
         await ownerCall.getByRole('button',{name:'Camera off',exact:true}).click();
         await ownerCall.getByRole('button',{name:'Camera on',exact:true}).click();
+        await owner.waitForFunction(()=>Array.from(document.querySelectorAll('#meeting video')).some(video=>
+            video.muted && video.srcObject?.getVideoTracks()[0] instanceof CanvasCaptureMediaStreamTrack &&
+            video.videoWidth>0),null,{timeout:30000});
+        assert.equal(wasmLoaded,!testGpuEffects);
         await ownerCall.getByRole('button',{name:'Chat',exact:true}).click();
         await memberCall.getByRole('button',{name:'Chat',exact:true}).click();
         await writeEditor(ownerCall.getByRole('textbox',{name:'Message the call in #general'}),'Notes from the call');
@@ -526,6 +544,8 @@ workflows: try {
         await member.locator('#meeting').waitFor({state:'hidden',...timeout});
         await owner.locator('.call-history').getByText('Voice call ended',{exact:true}).waitFor(timeout);
         assert.equal(await owner.locator('.call-history [data-do=join-history-call]').count(),0);
+        const closedRoom=response.request().postDataJSON().room;
+        await assert.rejects(()=>json(owner,`/w/${ws}/c/${dm}/meeting/join`,{room:closedRoom}),/409.*ended/);
 
         await owner.goto(base+`/?w=${ws}&c=${channel}`);
         await member.goto(base+`/?w=${ws}&c=${channel}`);
@@ -1190,10 +1210,21 @@ with sqlite3.connect(sys.argv[1]) as db:
     await owner.locator('#dialog').getByLabel('Microphone',{exact:true}).waitFor(timeout);
     await owner.locator('#dialog').getByRole('button',{name:'Start recording',exact:true}).click();
     await owner.locator('#dialog').getByText('Recording…',{exact:true}).waitFor(timeout);
-    await owner.waitForTimeout(1000);
+    await owner.waitForTimeout(2200);
     await owner.locator('#dialog').getByRole('button',{name:'Stop',exact:true}).click();
     await owner.locator('#dialog').getByRole('button',{name:'Send recording',exact:true}).click();
-    await owner.locator('#timeline audio').waitFor(timeout);
+    const voiceMessage=owner.locator('#timeline [data-audio-message]').last();
+    await voiceMessage.getByRole('button',{name:'Play audio message',exact:true}).click();
+    await voiceMessage.getByRole('button',{name:'Pause audio message',exact:true}).click();
+    const voiceSeek=voiceMessage.getByRole('slider',{name:'Seek audio message'});
+    await voiceSeek.press('Home');
+    await voiceSeek.press('ArrowRight');
+    const voiceAudio=voiceMessage.locator('audio');
+    assert.ok(await voiceAudio.evaluate(audio=>audio.paused && audio.currentTime>0 && audio.currentTime<audio.duration));
+    assert.equal(await voiceMessage.locator('xpath=..').locator('.file-card').count(),0);
+    const audioDownload=owner.waitForEvent('download',timeout);
+    await voiceMessage.getByRole('link',{name:'Download audio message',exact:true}).click();
+    assert.ok((await audioDownload).suggestedFilename());
 
     await openRole(owner,'Record video message').click();
     await owner.locator('#dialog').getByLabel('Camera',{exact:true}).waitFor(timeout);
@@ -2263,6 +2294,11 @@ with sqlite3.connect(sys.argv[1]) as db:
     await member.locator(`#sidebar-groups [data-channel="${shared}"]`).waitFor(timeout);
     await member.locator('#composer').waitFor(timeout);
     await member.locator('#timeline .system-message').getByText('Joined #resource-room.',{exact:true}).waitFor(timeout);
+    const joinedState=await json(owner,`/w/${ws}/state`);
+    assert.equal(joinedState.channels.find(row=>row.id===shared).unread,0);
+    const joinedTimeline=await json(owner,`/w/${ws}/c/${shared}/timeline?data=1&unread=1&read=0`);
+    assert.equal(joinedTimeline.unread,0);
+    assert.ok(joinedTimeline.messages.some(row=>row.system_event==='member_joined'));
     await member.getByRole('button',{name:'Add bookmark',exact:true}).click();
     let bookmark=member.getByRole('dialog',{name:'Add to bookmarks'});
     await bookmark.getByLabel('Type').selectOption('folder');
@@ -2272,10 +2308,12 @@ with sqlite3.connect(sys.argv[1]) as db:
     await folder.locator('summary').click();
     await folder.getByRole('button',{name:'Add bookmark to folder'}).click();
     bookmark=member.getByRole('dialog',{name:'Add to bookmarks'});
-    await bookmark.getByLabel('URL').fill('https://example.com/handbook');
+    await bookmark.getByLabel('URL').fill('HTTPS://Example.com/team/Handbook?mode=ReadOnly');
     await bookmark.getByLabel('Title').fill('Handbook');
     await bookmark.getByRole('button',{name:'Save',exact:true}).click();
-    await folder.getByRole('link',{name:'Handbook'}).waitFor(timeout);
+    const handbook=folder.getByRole('link',{name:'Handbook'});
+    await handbook.waitFor(timeout);
+    assert.equal(await handbook.getAttribute('href'),'https://example.com/team/Handbook?mode=ReadOnly');
     await post(member,'Pin me for onboarding');
     const pinned=await message(member,'Pin me for onboarding');
     await pinned.hover();
@@ -2347,6 +2385,12 @@ with sqlite3.connect(sys.argv[1]) as db:
     const readyFrame=await imageLink.boundingBox();
     assert.deepEqual([readyFrame.width,readyFrame.height],[imageFrame.width,imageFrame.height]);
     await owner.unroute(attachmentURL,holdImage);
+    const imageResponse=await owner.request.get(base+`/files/${previewId}`);
+    const etag=imageResponse.headers().etag;
+    assert.ok(etag);
+    assert.match(imageResponse.headers()['cache-control'],/private, no-cache/);
+    const conditionalImage=await owner.request.get(base+`/files/${previewId}`,{headers:{'If-None-Match':etag}});
+    assert.equal(conditionalImage.status(),304);
     assert.equal(await imageCard.locator('.file-card').count(),1);
     assert.equal(await imageCard.locator('.file-icon').isVisible(),false);
     const imageDownload=owner.waitForEvent('download',timeout);
@@ -2583,6 +2627,20 @@ with sqlite3.connect(sys.argv[1]) as db:
     const newScope=await json(owner,secondPath+'/state');
     assert.equal(newScope.message_edit_minutes,120);
     const secondGeneral=newScope.channels.find(row=>row.name==='general').id;
+    const secondAnnouncements=(await json(owner,secondPath+'/settings/channel',{name:'browser-announcements'})).id;
+    assert.ok(secondAnnouncements>0);
+    await assert.rejects(()=>json(owner,secondPath+'/settings/channel',{name:'browser-announcements'}),/exists in this workspace/);
+    await assert.rejects(()=>json(owner,secondPath+`/files?data=1&channel=${channel}`),/404/);
+    await assert.rejects(()=>json(owner,secondPath+`/insights/threads?data=1&channel=${channel}`),/404/);
+    assert.deepEqual(await json(owner,secondPath+`/files?data=1&channel=${secondAnnouncements}`),[]);
+    assert.deepEqual((await json(owner,secondPath+`/insights/threads?data=1&channel=${secondAnnouncements}`)).messages,[]);
+    const notes=(await json(owner,secondPath+'/direct-messages/send',{
+        users:[newScope.me.id],body:'Private note to myself',nonce:'self-message-fixture',
+    })).id;
+    const [notesConversation]=await json(owner,secondPath+`/state?conversation=${notes}`);
+    assert.ok(notesConversation.self_dm);
+    assert.match(notesConversation.name,/ \(you\)$/);
+    assert.equal((await json(owner,secondPath+'/direct-messages/lookup',{users:[newScope.me.id]})).id,notes);
     const bot=await json(owner,secondPath+'/bots',{action:'create',name:'Notification Fixture'});
     await json(owner,secondPath+'/bots',{action:'grant',id:bot.id,channel:secondGeneral});
     await owner.goto(base+workspaceHome+`/channel/${channel}-general`);
@@ -2626,6 +2684,28 @@ with sqlite3.connect(sys.argv[1]) as db:
     const secondHome=`/app/${newScope.workspaces.find(row=>row.id===secondWorkspace).url_key}`;
     await owner.waitForURL(url=>url.pathname.startsWith(secondHome+'/'));
     await dot.waitFor({state:'hidden',...timeout});
+
+    await openRole(owner,'DMs').click();
+    await suggestions.getByRole('option',{name:/Message yourself/}).click();
+    await conversation.getByText('Private note to myself',{exact:true}).waitFor(timeout);
+    for (const [text, enlarge] of [['👩🏽‍💻',true],['🥰🥰🥰',true],['👩🏽‍💻 👍',true],['Nice 👍',false]]) {
+        await post(owner,text);
+        const body=owner.locator(`#timeline [data-message] .message-body[data-source="${text}"]`);
+        await body.waitFor(timeout);
+        assert.equal(await body.evaluate(node=>node.classList.contains('emoji-only')),enlarge);
+    }
+    await owner.waitForURL(url=>url.pathname===`${secondHome}/dm/${notes}`);
+    assert.equal(await headerCall(owner,'Start video call').count(),0);
+    for (const [label,filter] of [['Files','Filter files by channel'],['Threads','Filter threads by channel']]) {
+        await owner.locator('.side-primary').getByRole('button',{name:label,exact:true}).click();
+        const channelFilter=owner.getByRole('combobox',{name:filter});
+        assert.equal(await channelFilter.locator(`option[value="${notes}"]`).count(),0);
+        await channelFilter.selectOption(String(secondAnnouncements));
+        await owner.waitForURL(url=>url.searchParams.get('channel')===String(secondAnnouncements));
+        await owner.reload();
+        await channelFilter.waitFor(timeout);
+        assert.equal(await channelFilter.inputValue(),String(secondAnnouncements));
+    }
 
     const channelAppsUrl=secondHome+`/apps?channel=${secondGeneral}`;
     const channelAppUrl=app=>secondHome+`/apps/${app}?channel=${secondGeneral}`;
@@ -2713,7 +2793,8 @@ with sqlite3.connect(sys.argv[1]) as db:
     await owner.getByRole('button',{name:'Back to channel',exact:true}).click();
     const gifChoice=(slug,title)=>{
         const url=`https://static.klipy.com/${slug}.gif`;
-        return {gif:{slug,url,title,credit:'Fixture artist',width:120,height:90},preview:url,
+        const poster=`https://static.klipy.com/${slug}.jpg`;
+        return {gif:{slug,url,poster,title,credit:'Fixture artist',width:120,height:90},preview:url,
             expires:Math.floor(Date.now()/1000)+1800,signature:'a'.repeat(64)};
     };
     const gifChoices=[gifChoice('applause','Applause'),gifChoice('high-five','High five')];
@@ -2726,6 +2807,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     const browseRequests=[];
     await owner.route('**/gifs?*',route=>{
         const {searchParams}=new URL(route.request().url());
+        assert.equal(searchParams.get('poster'),'1');
         const q=searchParams.get('q');
         if (q==='pole position') {
             const page=Number(searchParams.get('page'));
@@ -2806,12 +2888,30 @@ with sqlite3.connect(sys.argv[1]) as db:
     const attribution=sharedGif.getByText('Powered by KLIPY',{exact:true});
     await attribution.waitFor(timeout);
     const [mediaBox,creditBox]=await Promise.all([sharedGif.getByRole('img').boundingBox(),attribution.boundingBox()]);
-    assert.ok(mediaBox.x+mediaBox.width-creditBox.x-creditBox.width>=0 &&
-        mediaBox.x+mediaBox.width-creditBox.x-creditBox.width<=5);
-    assert.ok(mediaBox.y+mediaBox.height-creditBox.y-creditBox.height>=0 &&
-        mediaBox.y+mediaBox.height-creditBox.y-creditBox.height<=5);
+    assert.equal(creditBox.x,mediaBox.x);
+    assert.equal(creditBox.width,mediaBox.width);
+    assert.equal(creditBox.y,mediaBox.y+mediaBox.height);
     assert.ok(await attribution.evaluate(credit=>parseFloat(getComputedStyle(credit).fontSize))<10);
     assert.equal(await sharedGif.locator('a').count(),0);
+    await owner.goto(base+secondHome+'/preferences/messages');
+    const autoplay=owner.getByRole('checkbox',{name:'Autoplay GIFs'});
+    await autoplay.uncheck();
+    const savedGifPreference=owner.waitForResponse(response=>response.url().endsWith(secondPath+'/account/messages') &&
+        response.request().method()==='POST');
+    await owner.getByRole('button',{name:'Save preferences'}).click();
+    assert.ok((await savedGifPreference).ok());
+    await owner.goto(base+secondHome+`/channel/${secondGeneral}-general`);
+    const playGif=sharedGif.getByRole('button',{name:/Play GIF/});
+    await playGif.waitFor(timeout);
+    const gifImage=sharedGif.locator('img');
+    assert.equal(await gifImage.getAttribute('src'),selectedGif.gif.poster);
+    await playGif.click();
+    const pauseGif=sharedGif.getByRole('button',{name:/Pause GIF/});
+    await pauseGif.waitFor(timeout);
+    assert.equal(await gifImage.getAttribute('src'),selectedGif.gif.url);
+    await pauseGif.click();
+    await playGif.waitFor(timeout);
+    assert.equal(await gifImage.getAttribute('src'),selectedGif.gif.poster);
     const reminderMessage=owner.locator('#timeline [data-author="Reminders"]').filter({hasText:'Reminder avatar fixture'});
     await reminderMessage.locator('.avatar .i-clock').waitFor(timeout);
     await reminderMessage.getByText('Bot',{exact:true}).waitFor(timeout);

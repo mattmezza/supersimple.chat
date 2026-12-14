@@ -128,10 +128,11 @@ static bool slug_valid(const char *slug)
     return length && length<=180 && strspn(slug,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")==length;
 }
 
-static Json *gif_reference(const char *slug, const char *url, const char *title, const char *credit, Id width, Id height)
+static Json *gif_reference(const char *slug, const char *url, const char *title, const char *credit, Id width, Id height,
+                           const char *poster)
 {
     if (!slug_valid(slug) || !media_url(url) || strlen(title)>512 || strlen(credit)>512 ||
-        width<1 || width>8192 || height<1 || height>8192) return NULL;
+        width<1 || width>8192 || height<1 || height>8192 || (*poster && !media_url(poster))) return NULL;
     Json *gif=json_object_new_object();
     add_text(gif,"slug",slug);
     add_text(gif,"url",url);
@@ -139,6 +140,7 @@ static Json *gif_reference(const char *slug, const char *url, const char *title,
     add_text(gif,"credit",credit);
     add_int(gif,"width",width);
     add_int(gif,"height",height);
+    if (*poster) add_text(gif,"poster",poster);
     return gif;
 }
 
@@ -225,7 +227,8 @@ static const char *source_credit(Json *result)
     return credit;
 }
 
-static bool append_result(Json *items, Json *result, const Context *c, const char *signing_key, const char *term, Id expires)
+static bool append_result(Json *items, Json *result, const Context *c, const char *signing_key, const char *term,
+                          Id expires, bool include_poster)
 {
     if (strcmp(str(result,"type"),"gif")) return false;
     static const char *const sizes[]={"md","hd","sm","xs"}, *const previews[]={"sm","xs","md","hd"};
@@ -234,7 +237,7 @@ static bool append_result(Json *items, Json *result, const Context *c, const cha
     Json *small=rendition(file,previews,4,"gif");
     Json *still=rendition(file,previews,4,"jpg");
     Json *gif=gif_reference(str(result,"slug"),str(full,"url"),str(result,"title"),source_credit(result),
-                            val(full,"width"),val(full,"height"));
+                            val(full,"width"),val(full,"height"),include_poster ? str(still,"url") : "");
     char signature[65];
     if (!gif || !selection_signature(c,signing_key,gif,expires,term,signature)) {
         json_object_put(gif);
@@ -307,9 +310,10 @@ bare_response *klipy_gifs(bare_request *r)
     add(out,"items",items);
     add_int(out,"next",page<PAGE_LIMIT && flag(data,"has_next") ? page+1 : 0);
     Id expires=time(NULL)+SELECTION_SECONDS;
+    bool include_poster=!strcmp(query(r,"poster"),"1");
     /* An unsupported item, including an advert, makes the whole response unavailable. */
     for (size_t i=0;i<json_object_array_length(results);i++) {
-        if (!append_result(items,json_object_array_get_idx(results,i),&c,credentials.signing_key,term,expires)) {
+        if (!append_result(items,json_object_array_get_idx(results,i),&c,credentials.signing_key,term,expires,include_poster)) {
             OPENSSL_cleanse(&credentials,sizeof(credentials));
             json_object_put(remote);
             json_object_put(out);
@@ -341,7 +345,7 @@ bare_response *klipy_send(bare_request *r)
     bare_str raw=bare_request_body(r);
     Json *input=raw.len<=8192 ? read_json(raw) : NULL, *choice=item(input,"gif");
     Json *gif=gif_reference(str(choice,"slug"),str(choice,"url"),str(choice,"title"),str(choice,"credit"),
-                           val(choice,"width"),val(choice,"height"));
+                           val(choice,"width"),val(choice,"height"),str(choice,"poster"));
     const char *nonce=str(input,"nonce"), *term=str(input,"q"), *signature=str(input,"signature");
     Id expires=val(input,"expires"), quote=val(input,"quote"), thread=val(input,"thread");
     if (!gif || strlen(term)>QUERY_LIMIT || strlen(signature)!=64 || !*nonce || strlen(nonce)>80 ||

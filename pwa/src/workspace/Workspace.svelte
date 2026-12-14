@@ -43,7 +43,7 @@
   const activityLabel = $derived("Activity" + ($ui.unread ? ", " + unreadLabel($ui.unread) + " unread" : "") +
     (snoozing ? ", notifications snoozed" : ""));
   const canJoinCall = $derived(channel?.joined && !channel.archived && channel.room);
-  const canStartCall = $derived(canPost(channel));
+  const canStartCall = $derived(!channel?.self_dm && canPost(channel));
   const appleKeyboard = /^(mac|ip)/i.test(navigator.userAgentData?.platform || navigator.platform);
   const sendWithEnter = $derived($ui.sendWithEnter !== false);
   const fullThread = $derived(Boolean($ui.mobileThread && $ui.drawerOpen && $ui.drawerThread));
@@ -213,7 +213,7 @@
                           aria-haspopup="dialog" aria-label="View profile for {channel.name}"><ConversationBadge {channel} now={$ui.now} /></button>
                     {:else}<ConversationBadge {channel} now={$ui.now} />{/if}
                 </span>
-                    <div><h1><button id="channel-title" type="button" data-do="details" aria-controls="drawer" aria-expanded={$ui.drawerOpen}><span id="channel-name" title={dm && !channel.group_dm && channel.alternate_name ? "(" + channel.alternate_name + ")" : undefined}>{channel?.name || "Loading…"}</span><i class="icon i-chevron-down" aria-hidden="true"></i></button></h1><p id="channel-topic">{#if channel}{dm ? (channel.group_dm ? "Group message" : channel.alternate_name
+                    <div><h1><button id="channel-title" type="button" data-do="details" aria-controls="drawer" aria-expanded={$ui.drawerOpen}><span id="channel-name" title={dm && !channel.self_dm && !channel.group_dm && channel.alternate_name ? "(" + channel.alternate_name + ")" : undefined}>{channel?.name || "Loading…"}</span><i class="icon i-chevron-down" aria-hidden="true"></i></button></h1><p id="channel-topic">{#if channel}{dm ? (channel.self_dm ? "Message yourself" : channel.group_dm ? "Group message" : channel.alternate_name
                         ? "(" + channel.alternate_name + ") · Direct message" : "Direct message") : channel.topic || "Channel conversation"}{/if}</p></div>
                 </div>
                 <div class="channel-tools" hidden={Boolean(compose)}>
@@ -249,7 +249,7 @@
             </header>
             {#if RecipientBrowser && work}
                 <RecipientBrowser view="dm" read={compose.read} base={'/w/' + work.id} label="Find a teammate"
-                    picked={compose.recipients} onPick={compose.pick} />
+                    picked={compose.recipients} self={me} onPick={compose.pick} />
             {/if}
             <div id="channel-preview">
                 {#if channel && !dm && !channel.joined && !channel.archived && details}
@@ -353,7 +353,8 @@
 <section class="meeting-mini" id="meeting-mini" aria-label="Active call" inert={$ui.progressing || !$ui.meeting.visible} hidden={!$ui.meeting.visible}
   data-screen={String(Boolean($ui.meeting.screen))}>
     <div class="meeting-mini-preview" data-mini-grab>
-        <video autoplay playsinline muted hidden={!$ui.meeting.hasVideo} aria-label="Live call preview"></video>
+        <video autoplay playsinline muted hidden={!$ui.meeting.hasVideo} aria-label="Live call preview"
+          data-mirror-video={$ui.meeting.mirrorVideo ? "" : undefined}></video>
         <span class="meeting-mini-signal" hidden={$ui.meeting.hasVideo}><i class="icon i-video" aria-hidden="true"></i><span>Call in progress</span></span>
         <span class="meeting-mini-live" aria-hidden="true"><span></span> Live</span>
     </div>

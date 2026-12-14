@@ -317,6 +317,15 @@ internal fun ChatComposer(
         if (granted) beginVideo() else draft.error = "Allow camera access to record a video message."
     }
 
+    fun beginAudio() {
+        keyboard?.hide()
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            recordAudio = true
+        } else {
+            audioPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
     fun complete(after: () -> Unit): (Boolean) -> Unit = { success ->
         draft.sending = false
         if (success) after()
@@ -591,9 +600,7 @@ internal fun ChatComposer(
                             leadingIcon = { Icon(Icons.Outlined.MicNone, null) },
                             onClick = {
                                 more = false
-                                if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                    recordAudio = true
-                                } else audioPermission.launch(Manifest.permission.RECORD_AUDIO)
+                                beginAudio()
                             },
                         )
                         DropdownMenuItem(
@@ -643,15 +650,27 @@ internal fun ChatComposer(
                         }
                     }
                 }
-                val sendIcon = if (editing) Icons.Outlined.Check else Icons.AutoMirrored.Outlined.Send
-                IconButton(enabled = canSend, onClick = ::send) {
+                val voiceAction = !editing && !textReady && attachedFiles.isEmpty()
+                val sendIcon = when {
+                    editing -> Icons.Outlined.Check
+                    voiceAction -> Icons.Outlined.MicNone
+                    else -> Icons.AutoMirrored.Outlined.Send
+                }
+                IconButton(
+                    enabled = if (voiceAction) !draft.sending else canSend,
+                    onClick = if (voiceAction) ::beginAudio else ::send,
+                ) {
                     Box(
                         Modifier.size(38.dp).background(if (canSend) colors.primary else colors.surfaceContainerHigh, CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             sendIcon,
-                            if (editing) "Save changes" else "Send message",
+                            when {
+                                editing -> "Save changes"
+                                voiceAction -> "Record voice message"
+                                else -> "Send message"
+                            },
                             modifier = Modifier.size(19.dp),
                             tint = if (canSend) colors.onPrimary else colors.onSurfaceVariant,
                         )
@@ -702,9 +721,12 @@ internal fun ChatComposer(
         )
     }
     if (recordAudio) {
-        ChatRecordAudioDialog(state.uploadLimit, dismiss = { recordAudio = false }) { file ->
+        ChatVoiceRecorder(state.uploadLimit, dismiss = { recordAudio = false }) { file ->
             recordAudio = false
-            addFile(recordingUri(context, file))
+            runCatching { addFile(recordingUri(context, file)) }.onFailure {
+                file.delete()
+                draft.error = "Couldn’t attach the recording."
+            }
         }
     }
 }

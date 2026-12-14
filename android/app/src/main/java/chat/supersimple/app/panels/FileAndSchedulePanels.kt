@@ -51,17 +51,20 @@ import org.json.JSONObject
 private data class PanelFile(val attachment: ChatAttachment, val path: String)
 
 @Composable
-internal fun FilesPanel(workspace: Long, api: ChatApi, open: PanelOpen) {
+internal fun FilesPanel(workspace: Long, api: ChatApi, channels: List<Pair<String, String>>, gifAutoplay: Boolean, open: PanelOpen) {
     val context = LocalContext.current
     val coroutine = rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("") }
+    var chosenChannel by rememberSaveable { mutableStateOf("") }
+    val channel = chosenChannel.takeIf { chosen -> channels.any { it.first == chosen } }.orEmpty()
     var preview by remember { mutableStateOf<PanelFile?>(null) }
     var destination by remember { mutableStateOf<PanelFile?>(null) }
     var notice by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    val feed = rememberPanelFeed(workspace, query, filter, debounce = 180) { cursor ->
-        val rows = api.array(panelPath("/w/$workspace/files", "q" to query.trim(), "filter" to filter, "before" to cursor)).objects()
+    val feed = rememberPanelFeed(workspace, query, filter, channel, debounce = 180) { cursor ->
+        val rows = api.array(panelPath("/w/$workspace/files", "q" to query.trim(), "filter" to filter,
+            "channel" to channel, "before" to cursor)).objects()
         PanelPage(rows.take(40), if (rows.size > 40) rows[39].optLong("id") else 0)
     }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -127,6 +130,7 @@ internal fun FilesPanel(workspace: Long, api: ChatApi, open: PanelOpen) {
     Column(Modifier.fillMaxSize()) {
         PanelSearch(query, { query = it.take(80) }, "Search file names")
         PanelFilters(listOf("" to "Shared with me", "mine" to "Shared by me", "all" to "All files"), filter) { filter = it }
+        PanelChannelFilter(channels, channel) { chosenChannel = it }
         if (notice.isNotBlank()) Text(
             notice,
             Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
@@ -160,7 +164,7 @@ internal fun FilesPanel(workspace: Long, api: ChatApi, open: PanelOpen) {
     }
     preview?.let { file ->
         if (file.attachment.mimeType.startsWith("image/")) {
-            ChatImagePreview(file.attachment, { preview = null }) { download(file) }
+            ChatImagePreview(file.attachment, gifAutoplay, { preview = null }) { download(file) }
         } else {
             ChatPlayablePreview(file.attachment, { preview = null }) { download(file) }
         }

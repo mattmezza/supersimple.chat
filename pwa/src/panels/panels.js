@@ -30,6 +30,9 @@ export function createPanels(ui) {
   let pendingPage, pendingDialog, panelContent, dialogContent, drawerContent, resourceContent;
   let activityVersion, refreshActivity;
   const key = () => getState().data?.workspaces.find(workspace => workspace.id === getState().workspace)?.url_key;
+  const joinedChannels = () => (getState().data?.channels || [])
+    .filter(room => room.joined && room.kind !== "dm" && !room.archived)
+    .sort((a, b) => a.name.localeCompare(b.name));
   const accountBase = () => getState().workspace ? workspacePath() : "";
   const read = (route, params, signal) => api(route + "?" + new URLSearchParams({ data: "1", ...params }), undefined, { signal });
   const write = (base, action, data) => api(base + "/settings/" + action, data);
@@ -171,11 +174,11 @@ export function createPanels(ui) {
     const version = viewVersion() + 1;
     return page("threads", import("./Threads.svelte"), signal => read(base + "/insights/threads", filters, signal),
       { ...options, params: filters }, {
-        filters, key: key(), toast,
+        filters, channels: joinedChannels(), key: key(), toast,
         load: (next, navigation) => { if (viewVersion() === version) return threads(next, navigation); },
         jump: safely(row => selectChannel(row.channel_id, { jump: row.latest_reply, thread: row.id })),
         mark: row => api(base + "/c/" + row.channel_id + "/thread-read", { thread: row.id, through: row.latest_reply }),
-      });
+      }, () => { if (options?.focus) document.getElementById(options.focus)?.focus({ preventScroll: true }); });
   }
 
   function syncActivity(version = activityVersion) {
@@ -270,9 +273,9 @@ export function createPanels(ui) {
     const base = workspacePath();
     return page("files", import("./Files.svelte"), signal => read(base + "/files", filters, signal),
       { ...options, params: filters }, rows => ({
-        rows, filters, key: key(), load: files,
+        rows, filters, channels: joinedChannels(), key: key(), load: files,
         jump: safely(file => selectChannel(file.channel, { jump: file.message, thread: file.thread_id || 0 })),
-      }));
+      }), () => { if (options?.focus) document.getElementById(options.focus)?.focus({ preventScroll: true }); });
   }
 
   function analytics(view = "workspace", days = 30, options) {

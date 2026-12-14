@@ -8,6 +8,7 @@ import android.util.Base64
 import androidx.core.content.FileProvider
 import java.io.File
 import java.security.KeyStore
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -17,6 +18,10 @@ import org.json.JSONArray
 
 internal class ChatStorage(private val context: Context) {
     private val preferences = context.getSharedPreferences("chat", Context.MODE_PRIVATE)
+    internal val imageCacheRoot: File get() = File(context.cacheDir, "chat-image-http")
+
+    internal fun imageCacheDirectory(server: HttpUrl): File =
+        File(imageCacheRoot, UUID.nameUUIDFromBytes(server.toString().toByteArray()).toString())
 
     var server: String
         get() = preferences.getString("server", DefaultServer) ?: DefaultServer
@@ -105,6 +110,7 @@ internal class ChatStorage(private val context: Context) {
         val drafts = legacyDrafts.edit()
         legacyDrafts.all.keys.filter { it.startsWith(legacyPrefix) }.forEach { drafts.remove(it) }
         drafts.apply()
+        imageCacheDirectory(server).deleteRecursively()
         clearMedia()
     }
 

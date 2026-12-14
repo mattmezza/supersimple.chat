@@ -46,7 +46,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import chat.supersimple.app.chat.ChatEmpty
+import chat.supersimple.app.chat.ChatConversation
+import chat.supersimple.app.chat.ChatKind
 import chat.supersimple.app.chat.ChatPanel
+import chat.supersimple.app.chat.ChatPerson
 import chat.supersimple.app.chat.ChatToolbar
 import chat.supersimple.app.chat.ChatWorkspace
 import chat.supersimple.app.data.ChatApi
@@ -77,6 +80,9 @@ internal fun PanelScreen(
     onChooseDistributor: () -> Unit = {},
     workspaces: List<ChatWorkspace> = emptyList(),
     releaseNotes: JSONObject? = null,
+    self: ChatPerson? = null,
+    conversations: List<ChatConversation> = emptyList(),
+    gifAutoplay: Boolean = true,
 ) {
     var nestedScreens by rememberSaveable(panel, workspace) { mutableStateOf(arrayListOf<String>()) }
     var nestedIds by rememberSaveable(panel, workspace) { mutableStateOf(longArrayOf()) }
@@ -120,7 +126,7 @@ internal fun PanelScreen(
                         Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     })
                     when (destination) {
-                        "NewMessage" -> RecipientPanel(workspace, api, onOpenConversation)
+                        "NewMessage" -> RecipientPanel(workspace, api, self, onOpenConversation)
                         "NewChannel" -> NewChannelPanel(workspace, api, onOpenConversation)
                         "People" -> DirectoryPanel(workspace, api, false, { select("Profile", it) }) { select("Groups", 0) }
                         "Channels" -> DirectoryPanel(workspace, api, true, onOpenConversation) { select("NewChannel", 0) }
@@ -131,10 +137,10 @@ internal fun PanelScreen(
                         )
                         "Recent" -> RecentPanel(workspace, api, recentConversationIds, open)
                         "Activity" -> ActivityPanel(workspace, api, workspaces.takeIf { onOpenWorkspaceMessage != null }.orEmpty(), open)
-                        "Threads" -> ThreadsPanel(workspace, api, open)
+                        "Threads" -> ThreadsPanel(workspace, api, joinedChannelOptions(conversations), open)
                         "Saved" -> SavedPanel(workspace, api, open)
                         "Archived" -> ArchivedPanel(workspace, api, onOpenConversation)
-                        "Files" -> FilesPanel(workspace, api, open)
+                        "Files" -> FilesPanel(workspace, api, joinedChannelOptions(conversations), gifAutoplay, open)
                         "Scheduled" -> ScheduledPanel(workspace, api, open)
                     }
                 }
@@ -157,8 +163,24 @@ internal fun PanelScreen(
                 pushStatus = pushStatus,
                 onChooseDistributor = onChooseDistributor,
                 onPreference = { select("Preferences/$it", 0) },
+                onOpenProfile = { select("Profile", it) },
+                onEditProfile = { select("EditProfile", 0) },
             )
         }
+    }
+}
+
+@Composable
+private fun joinedChannelOptions(conversations: List<ChatConversation>): List<Pair<String, String>> = remember(conversations) {
+    listOf("" to "All conversations") + conversations.filter { it.joined && !it.archived && it.kind != ChatKind.Direct }
+        .sortedBy { it.name.lowercase() }
+        .map { it.id.toString() to it.name }
+}
+
+@Composable
+internal fun PanelChannelFilter(options: List<Pair<String, String>>, selected: String, choose: (String) -> Unit) {
+    if (options.size > 1) Box(Modifier.padding(horizontal = 14.dp)) {
+        ManageChoice("Channel", selected, options, choose)
     }
 }
 

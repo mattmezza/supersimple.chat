@@ -5,7 +5,7 @@ import { afterExit } from "../motion.js";
 import { callPreference, rememberCallPreference } from "./device-preferences.js";
 import ParticipantTile from "./ParticipantTile.svelte";
 import { createBackgroundProcessor, supportsBackgroundEffects } from "/assets/chat/background-effects.mjs";
-import { createVideocalls, preflight, preview } from "/assets/chat/videocalls-v0.2.0.js";
+import { createVideocalls, preflight, preview } from "/assets/chat/videocalls-v0.3.0.js";
 
 export function createMeeting(ui) {
   const { api, path, upload, toast, updateMini, getState, refresh, clearOutbox,
@@ -38,14 +38,19 @@ export function createMeeting(ui) {
     }
     const participant = [...current.links.values()].find((item) => !item.node.querySelector("video").hidden);
     const localVideo = current.self?.querySelector("video");
-    const track = current.screenTrack || participant?.stream.getVideoTracks()[0] ||
-      (!localVideo?.hidden && current.local?.getVideoTracks()[0]);
+    const localTrack = !localVideo?.hidden && current.local?.getVideoTracks()[0];
+    const track = current.screenTrack || participant?.stream.getVideoTracks()[0] || localTrack;
     if (track !== current.miniTrack || !miniVideo.srcObject) {
       current.miniTrack = track;
       if (track) playable(miniVideo,new MediaStream([track]));
       else miniVideo.srcObject = null;
     }
-    updateMini({ hasVideo: !!track, screen: !!current.screenTrack });
+    updateMini({ hasVideo: !!track, screen: !!current.screenTrack, mirrorVideo: current.mirror && !!track && track === localTrack });
+  }
+  function setMirror(current, enabled) {
+    current.mirror = enabled;
+    current.self?.querySelector("video").toggleAttribute("data-mirror-video", enabled);
+    if (current.minimized) syncMini(current);
   }
   mini.addEventListener("pointerdown", (event) => {
     const grip = event.target.closest("[data-mini-grab]");
@@ -312,6 +317,7 @@ export function createMeeting(ui) {
       render({ waiting: false }, current);
       current.selfView = tile(current.peer, state.data.me, true);
       current.self = current.selfView.node;
+      setMirror(current, info.mirror_local_video ?? true);
       status("Connecting…");
       let mediaNotice;
       const useMic = callPreference("microphone-enabled") !== "false";
@@ -369,7 +375,10 @@ export function createMeeting(ui) {
         } else syncMedia(current);
       }, listen);
       current.sdk.addEventListener("error", ({ detail }) => {
-        status(detail.message);
+        if (detail.code === "room_closed" || detail.code === "room_ended" || detail.status === 409) {
+          toast("The call has ended.");
+          void finish(current, false);
+        } else status(detail.message);
       }, listen);
       document.addEventListener("visibilitychange", () => reportTiles(current), listen);
       window.addEventListener("resize", () => reportTiles(current), listen);
@@ -1063,5 +1072,6 @@ export function createMeeting(ui) {
   return {
     start: (mode) => connect("start", mode, ""),
     join: (room, target) => connect("join", "", room, target),
+    setMirror: (workspace, enabled) => { if (call?.ws === workspace) setMirror(call, enabled); },
   };
 }

@@ -34,7 +34,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 class SignalFailure(val code: String, message: String = signalMessage(code)) : Exception(message) {
-    internal val terminal = code in setOf("room_ended", "participant_removed", "session_replaced")
+    internal val terminal = code in setOf("room_closed", "room_ended", "participant_removed", "session_replaced")
 }
 
 private fun signalMessage(code: String): String = when (code) {
@@ -119,7 +119,7 @@ internal class SignalConnection(
                     override fun onMessage(webSocket: WebSocket, text: String) = enqueue(Event.Message(text))
                     override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                         webSocket.close(code, null)
-                        enqueue(Event.Error("signaling_closed"))
+                        enqueue(Event.Error(if (SignalFailure(reason).terminal) reason else "signaling_closed"))
                     }
                     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) =
                         enqueue(Event.Error("signaling_unavailable"))
@@ -204,7 +204,7 @@ internal class SignalConnection(
             "screen-acquired" -> screenAcquired?.complete(Unit)
             "error" -> {
                 val failure = SignalFailure(message.getString("code"))
-                if (message.optBoolean("fatal")) throw failure
+                if (failure.terminal || message.optBoolean("fatal")) throw failure
                 if (failure.code.startsWith("screen_") || failure.code == "presenter_already_sharing") {
                     screenAcquired?.completeExceptionally(failure)
                 }

@@ -322,7 +322,7 @@ static Json *channel_rows(const Context *c, Id after, Id only, Id limit)
             CHAT_CONVERSATION_NAME("c","cm.user_id","?6",CHAT_SCOPED_NAME("u","up","?6")) " AS name,"
             "CASE WHEN coalesce(up.display_name,u.display_name)<>'' AND coalesce(up.display_name,u.display_name)<>coalesce(up.name,u.name) "
             "THEN CASE WHEN ?6 THEN coalesce(up.name,u.name) ELSE '@'||coalesce(up.display_name,u.display_name) END ELSE '' END alternate_name,"
-            "c.group_dm,"
+            "c.group_dm," CHAT_SELF_DM("c","?2") " self_dm,"
             "coalesce(up.initials,u.initials,'') initials,coalesce(u.color,'lavender') color,coalesce(m2.seen,0) online,"
             "coalesce(up.presence,u.presence) presence,u.id avatar_user,c.workspace_id profile_ws,coalesce(up.avatar_version,u.avatar_version) avatar_version,coalesce(nullif(p.timezone,''),u.timezone) timezone,"
             "coalesce((SELECT a.status_text FROM active_call_status a WHERE a.workspace_id=c.workspace_id AND a.user_id=u.id),"
@@ -342,7 +342,7 @@ static Json *channel_rows(const Context *c, Id after, Id only, Id limit)
             CHAT_POSTING_ALLOWED("c","cm","?5") ") can_post,"
             /* ponytail: unread stops at 100 because the sidebar shows 99+; keep per-user counters if exact counts matter. */
             "CASE WHEN ?1=0 THEN (SELECT count(*) FROM (SELECT 1 FROM messages x WHERE x.channel_id=c.id AND x.thread_id IS NULL AND "
-            "x.id>coalesce(cr.last_id,0) AND x.user_id IS NOT ?2 LIMIT 100)) ELSE 0 END unread,"
+            "x.id>coalesce(cr.last_id,0) AND x.system_event='' AND x.user_id IS NOT ?2 LIMIT 100)) ELSE 0 END unread,"
             "c.last_message_id latest,rr.id room,rr.mode room_mode ";
     static const char scope[] =
             "FROM (SELECT *," CHAT_GROUP_DM("channels") " group_dm FROM channels) c "
@@ -350,7 +350,8 @@ static Json *channel_rows(const Context *c, Id after, Id only, Id limit)
             "LEFT JOIN channel_reads cr ON cr.channel_id=c.id AND cr.user_id=?2 "
             "LEFT JOIN rooms rr ON rr.channel_id=c.id AND rr.ended IS NULL AND rr.ready=1 "
             "LEFT JOIN channel_members other ON c.kind='dm' AND other.channel_id=c.id AND "
-            "other.user_id=(SELECT min(user_id) FROM channel_members WHERE channel_id=c.id AND user_id<>?2) "
+            "other.user_id=CASE WHEN " CHAT_SELF_DM("c","?2") " THEN ?2 ELSE "
+            "(SELECT min(user_id) FROM channel_members WHERE channel_id=c.id AND user_id<>?2) END "
             "LEFT JOIN users u ON u.id=other.user_id LEFT JOIN workspace_profiles up ON up.workspace_id=c.workspace_id AND up.user_id=u.id "
             "LEFT JOIN members m2 ON m2.workspace_id=c.workspace_id "
             "AND m2.user_id=u.id LEFT JOIN user_preferences p ON p.workspace_id=c.workspace_id AND p.user_id=u.id "
@@ -681,7 +682,7 @@ static const char *const projection =
     " THEN NULL WHEN up.status_text IS NULL THEN u.status_until ELSE up.status_until END status_until,"
     "m.official_app,(m.official_app IS NOT NULL OR EXISTS(SELECT 1 FROM bots WHERE user_id=u.id)) bot,m.slack_ts IS NOT NULL imported,"
     "EXISTS(SELECT 1 FROM members wm WHERE wm.user_id=u.id AND wm.workspace_id=scope.workspace_id) workspace_member,"
-    "(SELECT id FROM activity WHERE user_id=?2 AND message_id=m.id AND read_at IS NULL) unread_activity,"
+    "(SELECT id FROM activity WHERE user_id=?2 AND message_id=m.id AND m.system_event='' AND read_at IS NULL) unread_activity,"
     "coalesce((SELECT enabled FROM thread_followers WHERE message_id=m.id AND user_id=?2),m.user_id=?2) followed,"
     "CASE WHEN q.channel_id<>m.channel_id THEN '' WHEN q.deleted_at IS NOT NULL THEN 'Message deleted' "
     "ELSE substr(q.body,1,512) END quote_body,"
@@ -990,10 +991,17 @@ static void message_card(Buffer *b, sqlite3 *db, Json *m, const Context *c, Json
         Json *file = json_object_array_get_idx(files, i);
         const char *f = str(file, "public_id");
         const char *mime = str(file, "mime");
-        if (!strncmp(mime, "audio/", 6) || !strncmp(mime, "video/", 6)) {
-            const char *tag = !strncmp(mime, "audio/", 6) ? "audio" : "video";
-            bare_html_format(b, "<%s class=\"message-media\" controls preload=\"metadata\" src=\"/files/%s\"></%s>", tag,
-                f, tag);
+        if (!strncmp(mime, "audio/", 6)) {
+            bare_html_format(b, "<div class=\"message-audio message-audio-native\" role=\"group\" aria-label=\"Audio message\">"
+                "<audio controls preload=\"none\" src=\"/files/%s\"></audio>"
+                "<a class=\"message-audio-download\" href=\"/files/%s?download=1\" download aria-label=\"Download audio message\" "
+                "title=\"Download audio message\">", f, f);
+            icon(b,"download");
+            bare_html_format(b, "</a></div>");
+            continue;
+        }
+        if (!strncmp(mime, "video/", 6)) {
+            bare_html_format(b, "<video class=\"message-media\" controls preload=\"metadata\" src=\"/files/%s\"></video>", f);
         }
         Id thread=val(m,"thread_id");
         if (!thread) thread=id;
@@ -1210,7 +1218,7 @@ bare_response *timeline(bare_request *r)
     if (joined && !thread && !before && !after && !around && !day && !strcmp(query(r,"unread"),"1")) {
         first_unread=number(c.db,"SELECT id FROM messages WHERE channel_id=? AND thread_id IS NULL "
             "AND id>coalesce((SELECT last_id FROM channel_reads WHERE channel_id=? AND user_id=?),0) "
-            "AND user_id IS NOT ? ORDER BY id LIMIT 1","iiii",c.channel,c.channel,c.actor->id,c.actor->id);
+            "AND system_event='' AND user_id IS NOT ? ORDER BY id LIMIT 1","iiii",c.channel,c.channel,c.actor->id,c.actor->id);
         around=first_unread;
     }
     if (day && !thread) {
@@ -1387,7 +1395,8 @@ static bool draft(Draft *d, const Context *c, const char *body, Buffer *mentions
     return resolved;
 }
 
-static Id insert_draft(Context *c, const char *body, Draft *d, Id quote, Id thread, const char *nonce)
+static Id insert_draft(Context *c, const char *body, Draft *d, Id quote, Id thread,
+                       const char *nonce, const char *system_event)
 {
     if (number(c->db, "SELECT archived FROM channels WHERE id=?", "i", c->channel) ||
         (quote && !belongs(c, quote)) ||
@@ -1400,33 +1409,40 @@ static Id insert_draft(Context *c, const char *body, Draft *d, Id quote, Id thre
         if (existing)
             return number(c->db,
                           "SELECT id FROM messages WHERE id=? AND coalesce(nullif(source_body,''),body)=? AND coalesce(quote_id,0)=? AND "
-                          "coalesce(thread_id,0)=? AND coalesce(klipy_gif,'')=? AND deleted_at IS NULL",
-                          "isiis", existing, body, quote, thread, d->gif ? d->gif : "");
+                          "coalesce(thread_id,0)=? AND coalesce(klipy_gif,'')=? AND system_event=? AND deleted_at IS NULL",
+                          "isiiss", existing, body, quote, thread, d->gif ? d->gif : "", system_event);
     }
     if (!channel_post_allowed(c->db,c->channel,c->actor->id) || thread_locked(c->db,c->channel,thread))
         return 0;
-    if (!run_sql(c->db,"INSERT INTO messages(channel_id,user_id,body,quote_id,thread_id,nonce,source_body,klipy_gif) "
-            "VALUES(?,?,?,nullif(?,0),nullif(?,0),nullif(?,''),?,nullif(?,''))",
-            "iisiisss",c->channel,c->actor->id,d->mentions?d->mentions:body,quote,thread,nonce,d->mentions?body:"",d->gif ? d->gif : ""))
+    if (!run_sql(c->db,"INSERT INTO messages(channel_id,user_id,body,quote_id,thread_id,nonce,source_body,klipy_gif,system_event) "
+            "VALUES(?,?,?,nullif(?,0),nullif(?,0),nullif(?,''),?,nullif(?,''),?)",
+            "iisiissss",c->channel,c->actor->id,d->mentions?d->mentions:body,quote,thread,nonce,d->mentions?body:"",
+            d->gif ? d->gif : "",system_event))
         return 0;
     Id id = sqlite3_last_insert_rowid(c->db);
     return (!d->links || store_message_links(c->db,id,d->urls,d->links)) &&
         message_delivery(context_tx(c),c->workspace,id) && activity_message(c->db,c->workspace,id,false) ? id : 0;
 }
 
-Id insert_message(Context *c, const char *body, Id quote, Id thread, const char *nonce)
+static Id insert_message_event(Context *c, const char *body, Id quote, Id thread, const char *nonce,
+                               const char *system_event)
 {
     Draft d;
     Buffer mentions = {0};
-    Id id = draft(&d, c, body, &mentions) ? insert_draft(c, body, &d, quote, thread, nonce) : 0;
+    Id id = draft(&d, c, body, &mentions) ? insert_draft(c, body, &d, quote, thread, nonce, system_event) : 0;
     clear(&mentions);
     return id;
+}
+
+Id insert_message(Context *c, const char *body, Id quote, Id thread, const char *nonce)
+{
+    return insert_message_event(c,body,quote,thread,nonce,"");
 }
 
 Id insert_klipy_message(Context *c, Json *gif, Id quote, Id thread, const char *nonce)
 {
     Draft selected={.gif=json_object_to_json_string_ext(gif,JSON_C_TO_STRING_PLAIN)};
-    return insert_draft(c,str(gif,"url"),&selected,quote,thread,nonce);
+    return insert_draft(c,str(gif,"url"),&selected,quote,thread,nonce,"");
 }
 
 bare_response *message_write(bare_request *r)
@@ -1490,7 +1506,7 @@ bare_response *message_write(bare_request *r)
     } else if (send) {
         const char *nonce = request_string(r, payload.nonce);
         if (drafted && strlen(nonce) <= 80) {
-            id = insert_draft(&c, body, &d, payload.quote, payload.thread, nonce);
+            id = insert_draft(&c, body, &d, payload.quote, payload.thread, nonce, "");
             success = id > 0;
         }
         if (!success) {
@@ -1675,7 +1691,7 @@ bare_response *media_write(bare_request *r)
             return problem(r, 404, "Channel unavailable.");
         if (channel_joined(c.db,c.channel,c.actor->id)) {
             if (!recording || meeting_recording_ticket(&c,room,thread,ticket))
-                id = insert_message(&c, caption, quote, thread, nonce);
+                id = insert_message_event(&c, caption, quote, thread, nonce, recording ? "call_recording" : "");
             else
                 id = number(c.db, same_upload, "iissiissis",
                     c.channel, c.actor->id, nonce, caption, quote, thread, name, mime, (Id)length, room);
@@ -1692,7 +1708,7 @@ bare_response *media_write(bare_request *r)
         if (stored && !existing && image.sample_color)
             stored=image_preview_enqueue(&c,sqlite3_last_insert_rowid(c.db));
         if (stored && !existing && recording) {
-            stored=meeting_recording_saved(&c,room,id,ticket);
+            stored=meeting_recording_saved(&c,room,ticket);
             if (stored) audit(c.db,c.workspace,c.actor->id,"meeting.recording_saved",room);
         }
         stored = stored && context_commit(&c);
@@ -1743,21 +1759,23 @@ bare_response *media_read(bare_request *r)
     bool download =
         *query(r,"download") || !strcmp(mime,"application/octet-stream") ||
         (!strcmp(mime,"application/pdf") && strcmp(query(r,"preview"),"1"));
+    bool cache_image=!download && !strncmp(mime,"image/",6);
+    char etag[80];
+    snprintf(etag,sizeof(etag),"\"%s\"",backend==2 ? key : id);
     const app_state *app = bare_request_app_context(r);
     bare_response *out;
     if (backend == 2) {
-        /* S3 objects never change under a key: it is their ETag, and a range fetches only its window. */
-        char etag[80];
-        snprintf(etag, sizeof(etag), "\"%s\"", key);
         out = bare_blob_reply(r, &app->s3, (bare_str){key, strlen(key)}, &(bare_blob_reply_options){
-            .size = size, .content_type = mime, .attachment = download ? filename : NULL, .etag = etag});
+            .size = size, .content_type = mime, .attachment = download ? filename : NULL, .etag = etag,
+            .private_revalidate = cache_image});
     } else {
         if (backend)
             fd = storage_read(app, r, key, backend, size, NULL, 0);
         if (fd < 0)
             return problem(r, 503, "Attachment storage is unavailable. Try again.");
-        out = bare_file_reply(r, fd, &(bare_file_options){.content_type = mime, .attachment = download ? filename : NULL});
+        out = bare_file_reply(r, fd, &(bare_file_options){.content_type = mime, .attachment = download ? filename : NULL,
+            .etag = cache_image ? etag : NULL, .private_revalidate = cache_image});
     }
-    bare_response_header(out, "Cache-Control", "private, no-store");
+    if (!cache_image) bare_response_header(out, "Cache-Control", "private, no-store");
     return out;
 }

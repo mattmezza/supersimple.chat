@@ -1,5 +1,6 @@
 <script>
   import { onMount } from "svelte";
+  import GifPlayback from "../media/GifPlayback.svelte";
   import GifPicker from "./GifPicker.svelte";
 
   let { initialQuery, load, send, close } = $props();
@@ -67,11 +68,9 @@
   {#if selection}
     {@const choice = selection.choice}
     <figure>
-      <picture class="preview-media">
-        {#if choice.still}<source srcset={choice.still} media="(prefers-reduced-motion: reduce)">{/if}
-        <img src={choice.gif.url} width={choice.gif.width} height={choice.gif.height} alt={choice.gif.title || "GIF from KLIPY"}
-          referrerpolicy="no-referrer">
-      </picture>
+      <div class="preview-media">
+        {#key choice.gif.slug}<GifPlayback gif={choice.gif} poster={choice.still} />{/key}
+      </div>
       <figcaption>{#if choice.gif.credit}{choice.gif.credit} <span aria-hidden="true">·</span> {/if}Powered by KLIPY</figcaption>
     </figure>
   {/if}
@@ -109,7 +108,7 @@
   .dismiss .icon { font-size: .875rem; }
   figure, p { margin: 0; }
   .preview-media { display: block; block-size: min(25dvh, 9rem); border-radius: .5rem; overflow: hidden; background: var(--soft); }
-  img { display: block; inline-size: 100%; block-size: 100%; object-fit: contain; }
+  .preview-media :global(.gif-playback) { height: 100%; }
   figcaption { margin-block-start: .25rem; color: var(--muted-2); font-size: .6875rem; overflow-wrap: anywhere; }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; }
   .actions button { min-block-size: 2rem; padding: .25rem .5rem; font-size: .8125rem; }

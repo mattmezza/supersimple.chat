@@ -1,4 +1,72 @@
 {
+  "v0.19.0": {
+    "title": "Keep notes to yourself and play audio in chat",
+    "summary": "Message yourself, listen to voice messages inline, and narrow Files and Threads to a channel you’ve joined.",
+    "new": [
+      {
+        "title": "Message yourself",
+        "description": "Open a direct message with yourself to save notes, links, and files. Your notes are available on web and Android."
+      },
+      {
+        "title": "Play voice messages inline",
+        "description": "Press Play in the conversation, drag to a different point, or use the download button to save the audio."
+      },
+      {
+        "title": "Filter Files and Threads by channel",
+        "description": "Choose a channel you’ve joined to see just its shared files or threads."
+      }
+    ],
+    "improved": [
+      {
+        "title": "Smoother background blur in video calls",
+        "description": "Background blur uses your graphics hardware when available. Use Preferences to choose whether your own camera preview is mirrored."
+      },
+      {
+        "title": "A clearer Apps catalog",
+        "description": "See which apps are available, where GIFs are enabled, and which settings you can manage."
+      },
+      {
+        "title": "More control over GIFs and emoji",
+        "description": "Choose whether GIFs autoplay in Preferences. Emoji-only messages display at a larger size, including when you send several together."
+      },
+      {
+        "title": "Quieter conversations",
+        "description": "Updates such as people joining a channel or calls ending stay in the conversation without creating unread badges or notifications."
+      }
+    ]
+  },
+  "android-v0.3.0": {
+    "title": "Voice messages, home shortcuts, and blurred call backgrounds",
+    "summary": "Record and play voice messages in chat, pin conversations to your home screen, and choose a background blur for video calls.",
+    "new": [
+      {
+        "title": "Record and listen in the conversation",
+        "description": "Review a recording before you send it and seek through voice messages right in chat. On supported phones, lift your phone to your ear to switch playback to the earpiece."
+      },
+      {
+        "title": "Open conversations from your home screen",
+        "description": "Add a shortcut from the menu in a channel, direct message, or group chat. You can also start a direct message with yourself to keep notes."
+      },
+      {
+        "title": "Blur your camera background",
+        "description": "In a video call, open More call options, then Camera background, to choose Portrait blur, Standard blur, or Off."
+      }
+    ],
+    "improved": [
+      {
+        "title": "Profiles are easier to reach",
+        "description": "Tap a name or avatar in conversation details to open the redesigned profile and see the person’s status."
+      },
+      {
+        "title": "Catch up in the channels you choose",
+        "description": "Filter Files and Threads by a channel you’ve joined. The direct messages section now remembers when you collapse it."
+      },
+      {
+        "title": "More control over GIFs and emoji",
+        "description": "GIFs animate as you browse them. Choose whether GIFs autoplay in conversations. Messages made up only of emoji display larger."
+      }
+    ]
+  },
   "android-v0.2.1": {
     "title": "Google sign-in on Android",
     "summary": "After choosing your Google account, tap Open Super Simple Chat in your browser to finish signing in to the app."

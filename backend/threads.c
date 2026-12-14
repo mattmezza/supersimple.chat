@@ -3,7 +3,7 @@
 
 #define THREAD_UNREAD(root, channel, latest, cutoff) \
     "EXISTS(SELECT 1 FROM messages reply WHERE reply.thread_id=" root " AND reply.channel_id=" channel " " \
-    "AND reply.deleted_at IS NULL AND reply.user_id IS NOT ?1 AND reply.id BETWEEN " \
+    "AND reply.deleted_at IS NULL AND reply.system_event='' AND reply.user_id IS NOT ?1 AND reply.id BETWEEN " \
     "coalesce((SELECT last_id FROM thread_reads WHERE message_id=" root " AND user_id=?1),0)+1 AND " latest " " \
     "AND (reply.id>" cutoff " OR EXISTS(SELECT 1 FROM activity a WHERE a.message_id=reply.id " \
     "AND a.user_id=?1 AND a.read_at IS NULL)))"
@@ -20,7 +20,14 @@
     "    ORDER BY m.latest_reply_id " direction " LIMIT ?7" \
     "  ))) reply"
 
-void workspace_threads(const Context *c, Json *out, Id before, Id after, Id through, const char *filter)
+bool joined_channel_filter(const Context *c, Id channel)
+{
+    return channel>0 && number(c->db,"SELECT 1 FROM channels c JOIN channel_members cm ON cm.channel_id=c.id "
+        "WHERE c.id=? AND c.workspace_id=? AND c.kind<>'dm' AND c.archived IS NULL AND cm.user_id=?",
+        "iii",channel,c->workspace,c->actor->id);
+}
+
+void workspace_threads(const Context *c, Json *out, Id before, Id after, Id through, const char *filter, Id channel)
 {
     enum { page_size = 40 };
     bool display = prefers_display_names(c);
@@ -45,7 +52,7 @@ void workspace_threads(const Context *c, Json *out, Id before, Id after, Id thro
         "WITH readable_channels AS MATERIALIZED ("
         "  SELECT c.id,w.thread_read_cutoff read_cutoff FROM channels c JOIN workspaces w ON w.id=c.workspace_id "
         "  LEFT JOIN channel_members cm ON cm.channel_id=c.id AND cm.user_id=?1 "
-        "  WHERE c.workspace_id=?2 AND " CHAT_CHANNEL_READER("c","cm","?3") "),"
+        "  WHERE c.workspace_id=?2 AND (?10=0 OR c.id=?10) AND " CHAT_CHANNEL_READER("c","cm","?3") "),"
         // Only threads with activity newer than the snapshot need a historical lookup.
         "history(id,channel_id,latest_reply,read_cutoff) AS MATERIALIZED ("
         "  SELECT m.id,m.channel_id,(SELECT reply.id FROM messages reply WHERE reply.thread_id=m.id "
@@ -62,8 +69,8 @@ void workspace_threads(const Context *c, Json *out, Id before, Id after, Id thro
         "  ORDER BY n.latest_reply %s LIMIT ?7"
         ") %s ORDER BY p.latest_reply %s",order,order,details,order);
     Json *list = statement ? rows(c->db,statement,
-        "iisisiiii",c->actor->id,c->workspace,c->role,before ? before : 9223372036854775807LL,
-        filter,(Id)display,(Id)page_size+1,through ? through : 9223372036854775807LL,after) : json_object_new_array();
+        "iisisiiiii",c->actor->id,c->workspace,c->role,before ? before : 9223372036854775807LL,
+        filter,(Id)display,(Id)page_size+1,through ? through : 9223372036854775807LL,after,channel) : json_object_new_array();
     sqlite3_free(statement);
     size_t count = json_object_array_length(list);
     bool more=count>page_size;

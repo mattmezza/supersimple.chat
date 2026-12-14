@@ -50,6 +50,9 @@ data class ChatPerson(
     val color: String = "",
     val presence: String = "",
     val statusEmoji: String = "",
+    val statusText: String = "",
+    val statusUntil: Long = 0,
+    val initials: String = "",
 )
 
 enum class ChatKind { Channel, Private, Direct }
@@ -93,6 +96,7 @@ data class ChatGif(
     val credit: String,
     val width: Int,
     val height: Int,
+    val poster: String = "",
 )
 
 data class ChatGifChoice(val gif: ChatGif, val preview: String, val expires: Long, val signature: String)
@@ -185,6 +189,7 @@ data class ChatPresentation(
     val compact: Boolean = false,
     val compactMobileOnly: Boolean = false,
     val imagePreviews: Boolean = true,
+    val gifAutoplay: Boolean = true,
     val linkPreviews: Boolean = true,
     val unreadOnly: Boolean = false,
     val messageSize: String = "standard",
@@ -199,6 +204,7 @@ data class ChatUiState(
     val me: ChatPerson? = null,
     val conversations: List<ChatConversation> = emptyList(),
     val sections: List<ChatSection> = emptyList(),
+    val directMessagesCollapsed: Boolean = false,
     val conversation: ChatConversation? = null,
     val timeline: ChatTimeline = ChatTimeline(),
     val search: ChatSearch = ChatSearch(),
@@ -232,6 +238,7 @@ sealed interface ChatAction {
     data object DismissCommandReply : ChatAction
     data object DismissGifCommand : ChatAction
     data object OpenSearch : ChatAction
+    data class SetDirectMessagesCollapsed(val collapsed: Boolean) : ChatAction
     data class OpenPanel(val panel: ChatPanel, val id: Long = 0) : ChatAction
     data class SelectWorkspace(val id: Long) : ChatAction
     data class OpenConversation(val id: Long, val messageId: Long = 0) : ChatAction

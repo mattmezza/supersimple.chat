@@ -83,6 +83,8 @@ internal fun ManagementPanel(
     pushStatus: PushStatus = PushStatus.OFF,
     onChooseDistributor: () -> Unit = {},
     onPreference: (String) -> Unit,
+    onOpenProfile: (Long) -> Unit,
+    onEditProfile: () -> Unit,
 ) {
     if (panel == "SignOut") {
         ManageConfirmation("Sign out?", "Sign out of ${api.origin} on this device.", "Sign out", onBack, onSignOut)
@@ -98,6 +100,7 @@ internal fun ManagementPanel(
     val preference = preferenceSections.firstOrNull { panel == "Preferences/${it.key}" }
     val path = when (panel) {
         "Profile" -> if (id > 0) "$base/profiles/$id?data=1" else "$base/preferences/profile?data=1"
+        "EditProfile" -> "$base/preferences/profile?data=1"
         "Status" -> "$base/preferences/status?data=1"
         "WorkspaceSettings" -> "$base/insights/settings?data=1&tab=general"
         "ChannelDetails" -> "$base/c/$id/details/details?data=1"
@@ -117,6 +120,8 @@ internal fun ManagementPanel(
     val title = when (panel) {
         "WorkspaceSettings" -> "Workspace settings"
         "ChannelDetails" -> "Conversation details"
+        "Profile" -> if (id > 0) "Profile" else "Your profile"
+        "EditProfile" -> "Edit profile"
         else -> preference?.title ?: panel
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -139,12 +144,15 @@ internal fun ManagementPanel(
             }
             key(panel, id) {
                 when (panel) {
-                    "Profile" -> ProfileManagement(requireNotNull(content), id, base, api, actions, onOpenConversation)
+                    "Profile" -> ProfileOverview(requireNotNull(content), id > 0, workspace, base, api, actions,
+                        onEditProfile, onOpenConversation)
+                    "EditProfile" -> ProfileEditor(requireNotNull(content).optJSONObject("account") ?: JSONObject(),
+                        workspace, base, api, actions, onBack)
                     "Status" -> StatusManagement(requireNotNull(content).optJSONObject("account") ?: JSONObject(), base, api, actions)
                     "Preferences" -> PreferencesOverview(api.origin, onPreference, onChangeServer)
                     "WorkspaceSettings" -> WorkspaceManagement(requireNotNull(content), workspaceName, base, api, actions)
                     "ChannelDetails" -> ChannelManagement(requireNotNull(content), workspace, workspaceKey, id, base, api, actions, onOpenConversation,
-                        onOpenMessage, onOpenThread, onBack)
+                        onOpenMessage, onOpenThread, onOpenProfile, onBack)
                     "Help" -> {
                         ManageCard("Super Simple Chat") {
                             ManageLink("Open web app") { actions.browse(context, api.url("/")) }

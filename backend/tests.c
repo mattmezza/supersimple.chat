@@ -110,6 +110,42 @@ static void chat_close(sqlite3 *db) { sqlite3_close_v2(db); }
 
 #include "klipy_test.inc"
 
+static void silent_system_replies(const app_state *state)
+{
+    bare_tx *tx = NULL;
+    sqlite3 *db = db_begin(state, true, &tx);
+    assert(db && run_sql(db,"INSERT INTO channels(workspace_id,name,kind,created_by) VALUES(1,'quiet-thread','public',1)",""));
+    Id channel = sqlite3_last_insert_rowid(db);
+    assert(run_sql(db,"INSERT INTO channel_members(channel_id,user_id) VALUES(?1,1),(?1,2)","i",channel));
+    assert(run_sql(db,"INSERT INTO messages(channel_id,user_id,body) VALUES(?,1,'Call thread')","i",channel));
+    Id thread = sqlite3_last_insert_rowid(db);
+    const Actor reader = {.id=1}, sender = {.id=2};
+    Context sending = {.db=db,.tx=tx,.workspace=1,.channel=channel,.role="member",.actor=&sender};
+    Id recording = insert_message_event(&sending,"Call recording",0,thread,"recording-test","call_recording");
+    assert(recording && !number(db,"SELECT count(*) FROM activity WHERE message_id=?","i",recording));
+    Id unread = activity_count(db,reader.id);
+    assert(run_sql(db,"INSERT INTO activity(user_id,message_id,reason) VALUES(1,?,2)","i",recording));
+    Id legacy = sqlite3_last_insert_rowid(db);
+    assert(activity_count(db,reader.id)==unread);
+    Json *notification = push_activity_rows(db,reader.id,legacy-1,time(NULL),true);
+    assert(json_object_array_length(notification)==0);
+    json_object_put(notification);
+
+    const Context viewing = {.db=db,.workspace=1,.channel=channel,.role="owner",.actor=&reader};
+    Json *list = json_object_new_object();
+    workspace_threads(&viewing,list,0,0,0,"unread",channel);
+    assert(json_object_array_length(item(list,"messages"))==0);
+    json_object_put(list);
+
+    Id reply = insert_message(&sending,"A teammate replied",0,thread,"message-test");
+    assert(reply && activity_count(db,reader.id)==unread+1);
+    list = json_object_new_object();
+    workspace_threads(&viewing,list,0,0,0,"unread",channel);
+    assert(val(json_object_array_get_idx(item(list,"messages"),0),"latest_reply")==reply);
+    json_object_put(list);
+    db_end(tx,false);
+}
+
 /* A write runs a peer's own queries again only when that user's version moved, and publishes
  * the same frame /changes returns. A revoked session still closes the live channel. */
 static void live_scope(const app_state *state)
@@ -417,6 +453,7 @@ int main(void)
     assert(bare_test_request(&app, &input, &out) == BARE_OK && out.code == 403);
     bare_test_response_destroy(&out);
 #endif
+    silent_system_replies(&state);
     live_scope(&state);
     inactive_members(&state);
     channel_automation_feeds(&state);

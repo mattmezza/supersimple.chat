@@ -4,7 +4,7 @@ The Android app keeps workspaces, conversations, and calls in a native Kotlin an
 
 ## Build and test
 
-Install a JDK, Android SDK Platform 37.1, and Android Platform Tools. Set `JAVA_HOME` and `ANDROID_HOME` for the shell, or set `sdk.dir` in `android/local.properties`. The minimum device version is Android 8.0.
+Install a JDK, Android SDK Platform 37.1, and Android Platform Tools. The Videocalls build also uses Android NDK 29.0.14206865 and CMake 3.22.1. Set `JAVA_HOME` and `ANDROID_HOME` for the shell, or set `sdk.dir` in `android/local.properties`. The minimum device version is Android 8.0.
 
 Run these commands from the repository root.
 

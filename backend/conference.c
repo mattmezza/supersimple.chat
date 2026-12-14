@@ -149,6 +149,25 @@ static void close_local(bare_tx *tx, const char *room, bool closed)
     queue_call_cancel(tx,room,0);
 }
 
+static bool end_if_empty(bare_tx *tx, const char *room, bool *ended)
+{
+    sqlite3 *db=bare_tx_sqlite(tx);
+    if (!run_sql(db,"UPDATE rooms SET ended=unixepoch() WHERE id=?1 AND ended IS NULL "
+        "AND EXISTS(SELECT 1 FROM participants WHERE room_id=?1) "
+        "AND NOT EXISTS(SELECT 1 FROM participants WHERE room_id=?1 AND left_at IS NULL)","s",room)) return false;
+    *ended=sqlite3_changes(db)>0;
+    if (*ended) queue_call_cancel(tx,room,0);
+    return true;
+}
+
+static void close_room(const app_state *app, const char *room);
+
+static void close_remote_room(const app_state *app, const char *room)
+{
+    long status=remote_close(app,room,0);
+    if (complete(status) || gone(status)) close_room(app,room);
+}
+
 static bool publish_call(Context *c, const char *room)
 {
     if (!context_write(c)) return false;
@@ -279,6 +298,10 @@ static bare_response *admit(Context *c, const app_state *app, const char *room, 
         json_object_put(credentials);
         return problem(c->req,503,"Could not admit you to the call. Try again.");
     }
+    if (!number(c->db,"SELECT 1 FROM rooms WHERE id=? AND ended IS NULL","s",room)) {
+        json_object_put(credentials);
+        return problem(c->req,409,"This call has ended.");
+    }
     bool allowed=number(c->db,"SELECT 1 FROM rooms r JOIN channels c ON c.id=r.channel_id "
         "JOIN channel_members cm ON cm.channel_id=c.id JOIN members m ON m.workspace_id=c.workspace_id AND m.user_id=cm.user_id "
         "WHERE r.id=? AND r.ended IS NULL AND r.ready=1 AND c.archived IS NULL AND cm.user_id=?","si",room,c->actor->id);
@@ -373,10 +396,9 @@ static bool release_recording(const Context *c, const char *room, const char *ti
            (!sqlite3_changes(c->db) || recording_signal(c->db,room,c->actor->id));
 }
 
-bool meeting_recording_saved(const Context *c, const char *room, Id message, const char *ticket)
+bool meeting_recording_saved(const Context *c, const char *room, const char *ticket)
 {
-    return run_sql(c->db,"UPDATE messages SET system_event='call_recording' WHERE id=?","i",message) &&
-           release_recording(c,room,ticket);
+    return release_recording(c,room,ticket);
 }
 
 static bare_response *claim_recording(Context *c, const char *room)
@@ -414,6 +436,8 @@ bare_response *room_action(bare_request *r)
         response=problem(r,403,"Join this conversation to participate in a call.");
     else if (number(c.db,"SELECT archived FROM channels WHERE id=?","i",c.channel))
         response=problem(r,409,"This conversation is archived.");
+    else if (start && number(c.db,"SELECT " CHAT_SELF_DM("channels","?2") " FROM channels WHERE id=?1","ii",c.channel,c.actor->id))
+        response=problem(r,422,"Start a call in a conversation with teammates.");
     else if (!app->call_control)
         response=problem(r,503,"Calls are unavailable. Ask your administrator to configure Videocalls.");
     else if (start && !channel_post_allowed(c.db,c.channel,c.actor->id))
@@ -438,6 +462,9 @@ bare_response *room_action(bare_request *r)
             add_int(info,"thread",val(record,"message_id"));
             add(info,"can_end",json_object_new_boolean(moderate));
             add(info,"recordings",json_object_new_boolean(meeting_recordings_enabled(app) && val(record,"message_id")));
+            add(info,"mirror_local_video",json_object_new_boolean(number(c.db,
+                "SELECT coalesce((SELECT mirror_local_video FROM user_preferences WHERE user_id=? AND workspace_id=?),1)",
+                "ii",c.actor->id,c.workspace)));
             response=reply(r,info,200);
         } else if (!read && !strcmp(action,"join"))
             response=admit(&c,app,room,str(record,"mode"),moderate);
@@ -454,10 +481,17 @@ bare_response *room_action(bare_request *r)
                 request_close(r);
                 long result=remote_close(app,room,remove ? user : 0);
                 if ((complete(result) || gone(result)) && context_write(&c)) {
+                    bool saved=true, ended=false;
                     if (!remove || gone(result)) close_local(context_tx(&c),room,true);
-                    if (remove) run_sql(c.db,"UPDATE participants SET left_at=unixepoch() WHERE room_id=? AND user_id=?","si",room,user);
+                    else saved=run_sql(c.db,"UPDATE participants SET left_at=unixepoch() WHERE room_id=? AND user_id=?",
+                                       "si",room,user) && end_if_empty(context_tx(&c),room,&ended);
                     audit(c.db,c.workspace,c.actor->id,remove ? "meeting.participant_removed" : "meeting.ended",room);
-                    response=context_commit(&c) ? ok(r) : problem(r,503,"Could not update the call. Try again.");
+                    saved=saved && context_commit(&c);
+                    if (saved && ended) {
+                        request_close(r);
+                        close_remote_room(app,room);
+                    }
+                    response=saved ? ok(r) : problem(r,503,"Could not update the call. Try again.");
                 } else response=problem(r,503,"The call service could not complete this action. Try again.");
             }
         } else if (!number(c.db,"SELECT 1 FROM participants WHERE room_id=? AND user_id=? AND left_at IS NULL","si",room,c.actor->id))
@@ -471,12 +505,15 @@ bare_response *room_action(bare_request *r)
         else if (claim) response=meeting_recordings_enabled(app) ? claim_recording(&c,room) :
             problem(r,403,"Call recording is disabled on this server.");
         else if (leave) {
+            bool ended=false;
             bool saved=run_sql(c.db,"UPDATE participants SET left_at=unixepoch() WHERE room_id=? AND user_id=?",
                                "si",room,c.actor->id) &&
-                run_sql(c.db,"UPDATE rooms SET ended=unixepoch() WHERE id=? AND NOT EXISTS"
-                             "(SELECT 1 FROM participants WHERE room_id=? AND left_at IS NULL)","ss",room,room);
-            if (saved && sqlite3_changes(c.db)) queue_call_cancel(context_tx(&c),room,0);
-            response=saved && context_commit(&c) ? ok(r) : problem(r,503,"Could not update call presence.");
+                end_if_empty(context_tx(&c),room,&ended) && context_commit(&c);
+            if (saved && ended) {
+                request_close(r);
+                close_remote_room(app,room);
+            }
+            response=saved ? ok(r) : problem(r,503,"Could not update call presence.");
         }
         else response=problem(r,404,"Call action unavailable.");
         json_object_put(records);
@@ -535,8 +572,7 @@ static void meeting_reconcile(const app_state *app)
         return;
     }
     if (val(entry,"ended") || (!val(entry,"ready") && val(entry,"occupied_at")+90<time(NULL))) {
-        long status=remote_close(app,room,0);
-        if (complete(status) || gone(status)) close_room(app,room);
+        close_remote_room(app,room);
     } else if (val(entry,"ready")) {
         char target[80];
         snprintf(target,sizeof(target),"/v1/rooms/%s/participants",room);
@@ -552,9 +588,8 @@ static void meeting_reconcile(const app_state *app)
                     const char *identity=str(json_object_array_get_idx(people,i),"id");
                     Id user=*identity=='u' ? integer(identity+1) : 0;
                     if (user && channel_joined(db,channel,user) && channel_access(db,channel,user,NULL,NULL)) {
-                        active++;
-                        run_sql(db,"UPDATE participants SET heartbeat=unixepoch(),left_at=NULL WHERE room_id=? AND user_id=? "
-                                   "AND left_at IS NULL","si",room,user);
+                        if (run_sql(db,"UPDATE participants SET heartbeat=unixepoch() WHERE room_id=? AND user_id=? "
+                                   "AND left_at IS NULL","si",room,user) && sqlite3_changes(db)) active++;
                     }
                     else if (user) removed[removals++]=user;
                 }
@@ -570,16 +605,17 @@ static void meeting_reconcile(const app_state *app)
                 run_sql(db,"UPDATE participants SET left_at=unixepoch() WHERE room_id=? AND left_at IS NULL "
                            "AND heartbeat<unixepoch()-35","s",room);
                 if (active) run_sql(db,"UPDATE rooms SET occupied_at=unixepoch() WHERE id=?","s",room);
-                else ended=val(entry,"occupied_at")+75<time(NULL) &&
-                    run_sql(db,"UPDATE rooms SET ended=unixepoch() WHERE id=? AND ended IS NULL AND occupied_at=?",
-                            "si",room,val(entry,"occupied_at")) && sqlite3_changes(db);
-                ended=db_end(tx,true) && ended;
+                bool saved=end_if_empty(tx,room,&ended);
+                if (saved && !active && !ended && val(entry,"occupied_at")+75<time(NULL)) {
+                    saved=run_sql(db,"UPDATE rooms SET ended=unixepoch() WHERE id=? AND ended IS NULL AND occupied_at=? "
+                        "AND NOT EXISTS(SELECT 1 FROM participants WHERE room_id=?)","sis",room,val(entry,"occupied_at"),room);
+                    ended=saved && sqlite3_changes(db);
+                    if (ended) queue_call_cancel(tx,room,0);
+                }
+                ended=db_end(tx,saved) && saved && ended;
             }
             free(removed);
-            if (ended) {
-                long closed=remote_close(app,room,0);
-                if (complete(closed) || gone(closed)) close_room(app,room);
-            }
+            if (ended) close_remote_room(app,room);
         }
         json_object_put(remote);
     }

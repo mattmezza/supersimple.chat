@@ -296,11 +296,15 @@ bool activity_message(sqlite3 *db, Id ws, Id message, bool edited)
 
 bool activity_message_as(sqlite3 *db, Id ws, Id message, bool edited, Id sender)
 {
-    sqlite3_stmt *s = sql(db,"SELECT m.channel_id,coalesce(m.user_id,0),m.body,coalesce(m.thread_id,0),c.kind "
+    sqlite3_stmt *s = sql(db,"SELECT m.channel_id,coalesce(m.user_id,0),m.body,coalesce(m.thread_id,0),c.kind,m.system_event "
         "FROM messages m JOIN channels c ON c.id=m.channel_id WHERE m.id=?","i",message);
     if (!s || sqlite3_step(s)!=SQLITE_ROW) {
         sqlite3_finalize(s);
         return false;
+    }
+    if (*col(s,5)) {
+        sqlite3_finalize(s);
+        return true;
     }
     Id channel=sqlite3_column_int64(s,0), actor=sender ? sender : sqlite3_column_int64(s,1), thread=sqlite3_column_int64(s,3);
     char *body=strdup(col(s,2));
@@ -334,7 +338,7 @@ static const char *const activity_join =
     "JOIN users recipient_user ON recipient_user.id=a.user_id "
     "LEFT JOIN workspace_profiles recipient ON recipient.workspace_id=c.workspace_id AND recipient.user_id=a.user_id "
     "LEFT JOIN user_preferences p ON p.workspace_id=c.workspace_id AND p.user_id=a.user_id "
-    "WHERE a.user_id=?1 AND " CHAT_CHANNEL_READER("c","cm","m.role");
+    "WHERE a.user_id=?1 AND msg.system_event='' AND " CHAT_CHANNEL_READER("c","cm","m.role");
 
 static Json *read_activity(sqlite3 *db, Id user, Id workspace, Id before, Id after, bool unread, Id limit, Id push_at, bool native)
 {
@@ -415,7 +419,7 @@ Id activity_sound(sqlite3 *db, Id user, char sound[17])
         "AND " CHAT_CHANNEL_NOT_MUTED("c","a.user_id")
         "AND (coalesce(recipient.status_snooze,recipient_user.status_snooze,0)=0 OR "
         "coalesce(CASE WHEN recipient.status_text IS NULL THEN recipient_user.status_until ELSE recipient.status_until END,0)<=unixepoch()) "
-        "AND msg.user_id IS NOT a.user_id AND msg.system_event='' AND msg.deleted_at IS NULL "
+        "AND msg.user_id IS NOT a.user_id AND msg.deleted_at IS NULL "
         "AND a.read_at IS NULL AND a.created>unixepoch()-60 ORDER BY a.id DESC LIMIT 1",activity_join);
     sqlite3_stmt *s=b.failed ? NULL : sql(db,b.data,"i",user);
     Id latest=0;

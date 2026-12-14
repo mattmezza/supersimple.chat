@@ -57,9 +57,9 @@ jobs:
         run: |
           set -euo pipefail
           curl --fail --silent --show-error --location --retry 3 \
-            https://github.com/mattmezza/videocalls/releases/download/v0.2.0/videocalls-linux-amd64 \
+            https://github.com/mattmezza/videocalls/releases/download/v0.3.0/videocalls-linux-amd64 \
             -o artifacts/videocalls
-          echo '97c9dcc911cad8bfd959d31938d9663dad2380d40516d074e3312ba9c1aded58  artifacts/videocalls' | sha256sum -c
+          echo 'fd1f18cd31163f7b57ed8c91b411e0d63b0932958e1e22135fac51cccf9aa094  artifacts/videocalls' | sha256sum -c
           chmod +x artifacts/videocalls
           npm ci
           npx playwright install --with-deps chromium

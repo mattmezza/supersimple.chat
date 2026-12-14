@@ -1,5 +1,6 @@
 <script>
   import { onMount, tick } from "svelte";
+  import { playGifs } from "../media/gif-playback.js";
 
   const batchSize = 9;
   let { initialQuery = "", load, send, choose, close } = $props();
@@ -101,12 +102,11 @@
     {#if !choose}<p class="gif-hint">Choose a GIF to send it.</p>{/if}
     <div class="gif-results" aria-label={term ? "Search results" : "Trending GIFs"} aria-busy={busy || sending} bind:this={results}>
       {#each items.slice(0, shown) as choice}
+        {@const image = $playGifs ? choice.preview : choice.still || choice.gif.poster}
         <button type="button" disabled={busy || sending}
           aria-label={choose ? choice.gif.title || "Select GIF" : `Send ${choice.gif.title || "GIF"}`} onclick={() => select(choice)}>
-          <picture>
-            {#if choice.still}<source srcset={choice.still} media="(prefers-reduced-motion: reduce)">{/if}
-            <img src={choice.preview} alt="" loading="lazy" referrerpolicy="no-referrer">
-          </picture>
+          {#if image}<img src={image} alt="" loading="lazy" referrerpolicy="no-referrer">
+          {:else}<span class="gif-placeholder"><i class="icon i-image" aria-hidden="true"></i>{choice.gif.title || "GIF"}</span>{/if}
         </button>
       {/each}
     </div>
@@ -143,8 +143,8 @@
     border-radius: .45rem; overflow: hidden; background: var(--soft);
   }
   .gif-results button:focus-visible { outline-offset: -3px; }
-  .gif-results picture { position: absolute; inset: 0; }
   .gif-results img { display: block; inline-size: 100%; block-size: 100%; object-fit: contain; }
+  .gif-placeholder { display: grid; gap: .25rem; justify-items: center; color: var(--muted); overflow-wrap: anywhere; }
   .gif-hint { color: var(--muted); font-size: .8125rem; }
   .gif-error { color: var(--danger); }
   .gif-footer { display: flex; align-items: center; gap: .5rem; }

@@ -46,6 +46,7 @@ internal fun JSONObject.chatPresentation(): ChatPresentation = ChatPresentation(
     compact = flag("compact"),
     compactMobileOnly = flag("compact_mobile_only"),
     imagePreviews = flag("previews", true),
+    gifAutoplay = flag("gif_autoplay", true),
     linkPreviews = flag("link_previews", true),
     unreadOnly = flag("unread_only"),
     messageSize = text("message_size", "standard"),
@@ -71,12 +72,16 @@ internal fun ChatApi.person(row: JSONObject, workspace: Long, id: Long = row.opt
     val avatar = row.optLong("avatar_user", id)
     val version = row.optLong("avatar_version")
     val avatarPath = if (workspace > 0) "/w/$workspace/avatars/$avatar" else "/avatars/$avatar"
+    val callStatus = row.text("live_call_status")
     return ChatPerson(
         id, row.text("name", "Former teammate"),
         avatarUrl = if (avatar > 0 && version > 0) url("$avatarPath?v=$version") else "",
         color = row.text("color"),
         presence = row.resolvedPresence(),
-        statusEmoji = row.text("status_emoji"),
+        statusEmoji = if (callStatus.isNotBlank()) row.text("live_call_emoji") else row.text("status_emoji"),
+        statusText = callStatus.ifBlank { row.text("status_text") },
+        statusUntil = if (callStatus.isNotBlank()) 0 else row.optLong("status_until"),
+        initials = row.text("initials"),
     )
 }
 
@@ -189,18 +194,19 @@ private fun gifUrl(value: String): String? = value.toHttpUrlOrNull()?.takeIf { u
 
 private fun JSONObject.gif(): ChatGif? {
     val url = gifUrl(text("url")) ?: return null
-    return ChatGif(text("slug"), url, text("title"), text("credit"), optInt("width"), optInt("height"))
+    return ChatGif(text("slug"), url, text("title"), text("credit"), optInt("width"), optInt("height"),
+        gifUrl(text("poster")).orEmpty())
 }
 
 internal fun JSONObject.gifChoices(): List<ChatGifChoice> = optJSONArray("items").objects().map { row ->
     val gif = row.optJSONObject("gif")?.gif() ?: error("GIF results are unavailable.")
-    ChatGifChoice(gif, gifUrl(row.text("still")) ?: gifUrl(row.text("preview")) ?: gif.url,
+    ChatGifChoice(gif, gifUrl(row.text("preview")) ?: gif.url,
         row.optLong("expires"), row.text("signature"))
 }
 
 internal fun ChatGif.json(): JSONObject = obj(
     "slug" to slug, "url" to url, "title" to title, "credit" to credit, "width" to width, "height" to height,
-)
+).apply { if (poster.isNotEmpty()) put("poster", poster) }
 
 internal fun ChatApi.searchResult(row: JSONObject): ChatSearchResult = ChatSearchResult(
     row.optLong("id"), row.optLong("channel_id"), row.optLong("thread_id"),

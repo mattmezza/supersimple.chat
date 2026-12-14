@@ -154,6 +154,10 @@ class ChatApi internal constructor(
     }
 
     suspend fun cacheFile(context: Context, path: String, displayName: String): Uri = withContext(Dispatchers.IO) {
+        attachmentUri(context, cacheAttachment(context, path, displayName))
+    }
+
+    private suspend fun cacheAttachment(context: Context, path: String, displayName: String): File {
         val binding = sessionBinding
         if (!storage.boundTo(server, binding)) throw ChatApiException(401, "Sign in to continue.")
         val directory = File(context.cacheDir, "attachments").apply { mkdirs() }
@@ -172,7 +176,24 @@ class ChatApi internal constructor(
             targetDirectory.delete()
             throw error
         }
+        return file
+    }
+
+    private fun attachmentUri(context: Context, file: File): Uri =
         FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+
+    internal suspend fun withCachedAttachment(context: Context, path: String, name: String, use: suspend (File) -> Unit) {
+        var cached: File? = null
+        try {
+            withContext(Dispatchers.IO) { cached = cacheAttachment(context, path, name) }
+            use(checkNotNull(cached))
+        } finally {
+            cached?.let { file ->
+                withContext(NonCancellable + Dispatchers.IO) {
+                    file.parentFile?.deleteRecursively()
+                }
+            }
+        }
     }
 
     private suspend fun json(path: String, body: RequestBody? = null, signed: Boolean = false): Any =

@@ -83,6 +83,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
     private var foreground = false
     private var lastPresenceRefresh: Pair<Long, Long>? = null
     private var latestRevision = -1L
+    private var timelineProfileVersion = -1L
     private var lastCursor = ""
     private var needsCatchup = false
     private var scheduledVersion = ""
@@ -404,6 +405,13 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
             ChatAction.DismissNotice -> editChat { it.copy(notice = "") }
             ChatAction.DismissCommandReply -> editChat { it.copy(commandReply = "") }
             ChatAction.DismissGifCommand -> editChat { it.copy(gifQuery = null) }
+            is ChatAction.SetDirectMessagesCollapsed -> {
+                val api = currentApi
+                if (workspace > 0 && storage.saveAccountValue(api.server, api.sessionBinding,
+                        "direct-messages-collapsed:$workspace", action.collapsed.toString())) {
+                    editChat { it.copy(directMessagesCollapsed = action.collapsed) }
+                }
+            }
             ChatAction.OpenSearch -> {
                 previousDestination = chat.destination
                 editChat { it.copy(destination = ChatDestination.Search) }
@@ -726,6 +734,8 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
                     workspaces = workspaces.ifEmpty { it.chat.workspaces },
                     me = api.person(me, id), conversations = conversations, conversation = selected,
                     sections = data.sections(), admin = admin, canCreateChannel = role != "guest",
+                    directMessagesCollapsed = if (workspace == id) it.chat.directMessagesCollapsed
+                        else storage.get(api.server, "direct-messages-collapsed:$id") == "true",
                     callsEnabled = data.flag("calls"), wantVideoCall = me.text("call_mode") != "voice",
                     unreadActivity = data.optInt("activity_unread"), messageLinkBase = api.origin,
                     autoRead = me.flag("mark_read", true), online = true,
@@ -839,20 +849,29 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
 
     private suspend fun loadTimeline(
         api: ChatApi, workspace: Long, scope: ChatScope, query: String = "", read: Boolean = false,
-        direction: ChatPageDirection? = null,
+        direction: ChatPageDirection? = null, refreshProfiles: Boolean = false,
     ) {
         val generation = selectedGeneration
+        val profileVersion = metadata.optLong("profile_version", -1L)
         val route = route(workspace, scope.conversationId)
         val result = api.get("$route/timeline?data=1&thread=${scope.threadId}&read=${if (read) 1 else 0}&$query")
         var page = api.timeline(result, workspace, scope.threadId)
         if (api !== currentApi || generation != selectedGeneration || workspace != this.workspace) return
         val old = timelines[scope]
-        val parent = page.parent ?: old?.parent ?: if (scope.threadId > 0) {
+        val parent = page.parent ?: old?.parent?.takeUnless { refreshProfiles } ?: if (scope.threadId > 0) {
             val parentResult = api.get("$route/timeline?data=1&around=${scope.threadId}&read=0")
             api.timeline(parentResult, workspace, 0).messages.firstOrNull { it.id == scope.threadId }
         } else null
         if (api !== currentApi || generation != selectedGeneration) return
-        if (direction == ChatPageDirection.Earlier || direction == ChatPageDirection.Later) {
+        if (refreshProfiles && old != null && result.optLong("revision") == revision[scope]) {
+            val authors = page.messages.filter { it.author.id > 0 }.associate { it.author.id to it.author }
+            page = old.copy(messages = old.messages.map { message ->
+                val fresh = authors[message.author.id]
+                if (fresh == null) message else message.copy(author = message.author.copy(
+                    statusEmoji = fresh.statusEmoji, statusText = fresh.statusText, statusUntil = fresh.statusUntil,
+                ))
+            })
+        } else if (direction == ChatPageDirection.Earlier || direction == ChatPageDirection.Later) {
             val messages = (old?.messages.orEmpty() + page.messages).associateBy { it.id }.values
                 .sortedWith(compareBy({ it.created }, { it.id }))
             page = page.copy(messages = messages,
@@ -864,6 +883,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         timelines[scope] = page.copy(parent = parent, typing = old?.typing.orEmpty())
         revision[scope] = result.optLong("revision")
         if (scope == this.scope) {
+            if (direction == null) timelineProfileVersion = profileVersion
             editChat { state ->
                 val conversation = state.conversation
                 state.copy(
@@ -1097,7 +1117,9 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
             loadWorkspace(api, workspace, scope.conversationId)
         }
         if (api !== currentApi || workspace != this.workspace || scope != this.scope) return
-        if (scope.conversationId > 0 && latest >= 0 && latest != revision[scope]) {
+        val timelineChanged = latest >= 0 && latest != revision[scope]
+        val profilesChanged = metadata.optLong("profile_version", -1L) != timelineProfileVersion
+        if (scope.conversationId > 0 && (timelineChanged || profilesChanged)) {
             if (work?.isActive == true) {
                 needsCatchup = true
                 return
@@ -1105,7 +1127,8 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
             val current = timelines[scope]
             val focus = current?.focus ?: 0
             val query = if ((current?.after ?: 0) > 0 && focus > 0) "around=$focus" else ""
-            loadTimeline(api, workspace, scope, query, read = foreground && query.isBlank())
+            loadTimeline(api, workspace, scope, query, read = timelineChanged && foreground && query.isBlank(),
+                refreshProfiles = !timelineChanged)
         }
         val nextScheduled = frame.text("scheduled")
         if (scope.conversationId > 0 && scheduledVersion != nextScheduled) {
@@ -1271,10 +1294,12 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
     private fun updateTimeline(loading: Boolean = false) {
         val scope = scope
         val current = timelines[scope] ?: ChatTimeline()
-        val me = chat.me
-        val waiting = if (me == null || scope.conversationId == 0L) emptyList() else pending.values
+        val account = metadata.optJSONObject("me")
+        val displayName = account?.takeIf { it.flag("show_display") }?.text("display_name").orEmpty()
+        val author = chat.me?.let { if (displayName.isEmpty()) it else it.copy(name = displayName) }
+        val waiting = if (author == null || scope.conversationId == 0L) emptyList() else pending.values
             .filter { it.workspace == workspace && it.scope == scope }.map {
-                ChatMessage(-kotlin.math.abs(it.id.hashCode().toLong()), me, it.body, created = it.created,
+                ChatMessage(-kotlin.math.abs(it.id.hashCode().toLong()), author, it.body, created = it.created,
                     threadId = it.scope.threadId, pendingKey = it.id, failure = it.error)
             }
         editChat { it.copy(timeline = current.copy(

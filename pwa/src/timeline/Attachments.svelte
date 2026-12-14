@@ -1,6 +1,8 @@
 <script>
   import { webLink } from "../web-link.js";
+  import { playGifs } from "../media/gif-playback.js";
   import { previewColor, previewSize } from "./image-preview.js";
+  import AudioMessage from "./AudioMessage.svelte";
   let { message, page } = $props();
   const size = n => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
 </script>
@@ -16,22 +18,27 @@
 {#each message.files as file}
   {@const src = '/files/' + file.public_id}
   {@const type = file.mime.split('/')[0]}
+  {@const gif = file.mime === 'image/gif'}
+  {@const pausedGif = gif && !$playGifs}
   {@const details = {
     href: src, 'data-do': 'open-attachment', 'data-chat': page.channel, 'data-workspace': page.workspace,
     'data-thread': message.thread_id || message.id, 'data-mime': file.mime, 'data-name': file.name,
     'data-image-color': file.image_color ?? undefined,
   }}
-  <div class="message-attachment">
-    {#if type === 'audio'}
-      <audio class="message-media" controls preload="metadata" {src}></audio>
-    {:else if type === 'video'}
+  {#if type === 'audio'}
+    <AudioMessage {src} size={file.size > 0 ? size(file.size) : ''} />
+  {:else}
+    <div class="message-attachment">
+    {#if type === 'video'}
       <!-- svelte-ignore a11y_media_has_caption (Conversation uploads may have no caption track.) -->
       <video class="message-media" controls preload="metadata" {src}></video>
     {:else if type === 'image'}
-      <a class="attachment-image" {...details} aria-label={'Preview ' + file.name} data-image-state="loading"
+      <a class="attachment-image" class:paused-gif={pausedGif} {...details} aria-label={(pausedGif ? 'Play ' : 'Preview ') + file.name}
+        data-uploaded-gif={gif ? '' : undefined} data-image-state={pausedGif ? 'paused' : 'loading'}
         style={[previewSize(file.image_width, file.image_height), previewColor(file.image_color)].filter(Boolean).join(';')}>
         <img class="message-image" data-image-src={src} width={file.image_width || undefined}
-          height={file.image_height || undefined} decoding="async" alt="">
+          height={file.image_height || undefined} decoding="async" alt="" hidden={pausedGif}>
+        {#if gif}<span class="gif-play-label" hidden={!pausedGif}><i class="gif-control-icon" aria-hidden="true"></i>Play GIF</span>{/if}
       </a>
     {/if}
     <div class="file-card">
@@ -42,5 +49,6 @@
       <a class="icon-button attachment-download" href={src + '?download=1'} download
         aria-label={'Download ' + file.name} title={'Download ' + file.name}><i class="icon i-download" aria-hidden="true"></i></a>
     </div>
-  </div>
+    </div>
+  {/if}
 {/each}

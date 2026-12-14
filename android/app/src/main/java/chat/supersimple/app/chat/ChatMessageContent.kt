@@ -1,6 +1,8 @@
 package chat.supersimple.app.chat
 
 import android.graphics.Typeface
+import android.icu.text.BreakIterator
+import android.icu.text.UnicodeSet
 import android.net.Uri
 import android.text.Spanned
 import android.text.style.BulletSpan
@@ -24,12 +26,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -63,12 +65,20 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.text.HtmlCompat
 import coil3.compose.AsyncImage
+import java.util.Locale
 
 @Composable
 internal fun ChatMessageBody(message: ChatMessage, size: String, openProfile: (Long) -> Unit) {
     val color = MaterialTheme.colorScheme.primary
     val background = MaterialTheme.colorScheme.surfaceContainerHigh
     val standard = MaterialTheme.typography.bodyLarge
+    val emoji = remember(message.body, message.attachments.isEmpty()) {
+        message.body.trim().takeIf { message.attachments.isEmpty() && isEmojiOnly(it) }
+    }
+    if (emoji != null) {
+        Text(emoji, style = standard.copy(fontSize = 42.sp, lineHeight = 52.sp))
+        return
+    }
     val style = when (size) {
         "small" -> standard.copy(fontSize = 14.sp, lineHeight = 20.sp)
         "large" -> standard.copy(fontSize = 18.sp, lineHeight = 26.sp)
@@ -164,6 +174,28 @@ internal fun webLink(value: String): Boolean {
 }
 
 internal val MentionPayload = Regex("""@\[(.*?)]\((?:user|group):\d+\)""")
+private val EmojiCharacters by lazy { UnicodeSet("[:Emoji:]").freeze() }
+private val EmojiComponents by lazy { UnicodeSet("[[:Emoji:]\\u200D\\uFE0F\\u20E3\\U000E0020-\\U000E007F]").freeze() }
+
+internal fun isEmojiOnly(text: String): Boolean {
+    if (text.isBlank()) return false
+    val boundaries = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(text) }
+    var start = boundaries.first()
+    var end = boundaries.next()
+    while (end != BreakIterator.DONE) {
+        val cluster = text.substring(start, end)
+        if (!cluster.isBlank() && !isEmojiCluster(cluster)) return false
+        start = end
+        end = boundaries.next()
+    }
+    return true
+}
+
+private fun isEmojiCluster(cluster: String): Boolean {
+    if (cluster[0] in "#*0123456789" && !cluster.endsWith('\u20E3')) return false
+    return EmojiCharacters.contains(cluster.codePointAt(0)) && EmojiComponents.containsAll(cluster)
+}
+
 private val HtmlMention = Regex("""<button[^>]*\bdata-user="(\d+)"[^>]*>(.*?)</button>""", RegexOption.DOT_MATCHES_ALL)
 private val HtmlCodeBlock = Regex("""<pre>\s*<code(?:\s[^>]*)?>(.*?)</code>\s*</pre>""", RegexOption.DOT_MATCHES_ALL)
 private val HtmlListTag = Regex("""<(/?)(ol|ul|li)(?: start="(\d+)")?>""")
@@ -233,20 +265,21 @@ internal fun ChatLinkCard(link: ChatLinkPreview) {
 internal fun ChatAttachmentCard(
     attachment: ChatAttachment,
     showImagePreview: Boolean,
+    gifAutoplay: Boolean,
     onPreview: () -> Unit,
     onDownload: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(10.dp)
     val image = attachment.mimeType.startsWith("image/")
-    val audio = attachment.mimeType.startsWith("audio/")
     val video = attachment.mimeType.startsWith("video/")
     Column(
         modifier = Modifier.fillMaxWidth().clip(shape).background(colors.surfaceContainerLow),
     ) {
         if (image && showImagePreview) {
             AsyncImage(
-                model = attachment.thumbnailUrl.ifBlank { attachment.url },
+                model = cacheableChatImage(attachment.thumbnailUrl.ifBlank { attachment.url },
+                    firstFrame = !gifAutoplay && attachment.mimeType == "image/gif"),
                 contentDescription = "Preview ${attachment.name}",
                 imageLoader = chatImageLoader(),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 84.dp, max = 230.dp)
@@ -260,11 +293,7 @@ internal fun ChatAttachmentCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(9.dp),
             ) {
-                val icon = when {
-                    audio -> Icons.Outlined.AudioFile
-                    video -> Icons.Outlined.Movie
-                    else -> Icons.Outlined.InsertDriveFile
-                }
+                val icon = if (video) Icons.Outlined.Movie else Icons.Outlined.InsertDriveFile
                 Icon(icon, null, Modifier.size(22.dp), colors.primary)
                 Column {
                     Text(attachment.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -283,9 +312,10 @@ internal fun ChatAttachmentCard(
 }
 
 @Composable
-internal fun ChatImagePreview(attachment: ChatAttachment, dismiss: () -> Unit, download: () -> Unit) {
+internal fun ChatImagePreview(attachment: ChatAttachment, gifAutoplay: Boolean, dismiss: () -> Unit, download: () -> Unit) {
     var scale by remember(attachment.url) { mutableFloatStateOf(1f) }
     var offset by remember(attachment.url) { mutableStateOf(Offset.Zero) }
+    var playing by remember(attachment.url, gifAutoplay) { mutableStateOf(gifAutoplay || attachment.mimeType != "image/gif") }
     val transform = rememberTransformableState { zoom, pan, _ ->
         scale = (scale * zoom).coerceIn(1f, 5f)
         offset = if (scale > 1f) (offset + pan).let {
@@ -308,7 +338,7 @@ internal fun ChatImagePreview(attachment: ChatAttachment, dismiss: () -> Unit, d
                 }
                 Box(Modifier.fillMaxWidth().weight(1f).transformable(transform)) {
                     AsyncImage(
-                        model = attachment.url,
+                        model = cacheableChatImage(attachment.url, firstFrame = !playing),
                         contentDescription = attachment.name,
                         imageLoader = chatImageLoader(),
                         modifier = Modifier.fillMaxSize().graphicsLayer {
@@ -319,6 +349,9 @@ internal fun ChatImagePreview(attachment: ChatAttachment, dismiss: () -> Unit, d
                         },
                         contentScale = ContentScale.Fit,
                     )
+                    if (!playing) IconButton({ playing = true }, Modifier.align(Alignment.Center)) {
+                        GifPlayIcon("Play GIF")
+                    }
                 }
             }
         }

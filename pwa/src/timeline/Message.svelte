@@ -1,6 +1,8 @@
 <script>
   import Actions from './Actions.svelte';
   import Attachments from './Attachments.svelte';
+  import { isEmojiOnly } from './emoji-only.js';
+  import GifPlayback from '../media/GifPlayback.svelte';
   import Avatar from '../workspace/Avatar.svelte';
 
   let { message: m, page, preview = false } = $props();
@@ -13,6 +15,7 @@
   const contact = $derived(!system && m.user_id && m.workspace_member);
   const active = $derived(call && m.call_room && m.call_ready && !m.call_ended && m.pinnable);
   const voice = $derived(m.call_mode === 'voice' || m.body === 'Voice call started');
+  const largeEmoji = $derived(!system && !m.gif && !m.files?.length && isEmojiOnly(m.body));
   function duration(seconds) {
     if (seconds < 60) return 'Less than a minute';
     const minutes = Math.floor(seconds / 60);
@@ -67,11 +70,11 @@
       </div>{/if}
     {:else}
       {#if m.quote_name}<blockquote><b>{m.quote_name}</b><span>{m.quote_body}</span></blockquote>{/if}
-      <div class="message-body" data-source={m.body}>
+      <div class="message-body" class:emoji-only={largeEmoji} data-source={m.body}>
         {#if m.gif}
           <figure class="klipy-message">
             <div class="klipy-media" style:--gif-width={m.gif.width} style:--gif-height={m.gif.height}>
-              <img src={m.gif.url} width={m.gif.width} height={m.gif.height} alt={m.gif.title || "GIF from KLIPY"} loading="lazy" referrerpolicy="no-referrer">
+              <GifPlayback gif={m.gif} lazy />
               <small class="klipy-attribution">Powered by KLIPY</small>
             </div>
             {#if m.gif.credit}<figcaption>{m.gif.credit}</figcaption>{/if}

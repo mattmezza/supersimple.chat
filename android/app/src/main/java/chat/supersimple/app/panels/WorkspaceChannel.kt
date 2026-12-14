@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -11,10 +12,17 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -26,12 +34,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
 import chat.supersimple.app.chat.ChatAvatar
 import chat.supersimple.app.chat.ChatConversationIcon
+import chat.supersimple.app.chat.ChatIconButton
 import chat.supersimple.app.chat.ChatWorkspaceIcon
 import chat.supersimple.app.chat.appsPath
 import chat.supersimple.app.data.ChatApi
@@ -148,6 +159,7 @@ internal fun ChannelManagement(
     onOpenConversation: (Long) -> Unit,
     onOpenMessage: (Long, Long) -> Unit,
     onOpenThread: (Long, Long, Long) -> Unit,
+    onOpenProfile: (Long) -> Unit,
     onBack: () -> Unit,
 ) {
     val channel = data.optJSONObject("channel") ?: JSONObject()
@@ -161,6 +173,10 @@ internal fun ChannelManagement(
     val manage = data.flag("can_manage") && !dm
     val canAdmin = data.flag("can_admin")
     val title = channel.text("name", "Conversation")
+    val conversation = api.conversation(channel, workspace, emptyMap(), canAdmin)
+    val viewer = data.optLong("viewer")
+    val showDisplayName = data.flag("show_display")
+    fun openProfile(user: Long) = onOpenProfile(if (user == viewer) 0 else user)
     var editing by remember(id) { mutableStateOf(false) }
     var confirm by remember(id) { mutableStateOf<ChannelConfirmation?>(null) }
     var members by remember(id) { mutableStateOf<String?>(null) }
@@ -188,8 +204,18 @@ internal fun ChannelManagement(
         }
     }
     ManageCard("") {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            ChatConversationIcon(api.conversation(channel, workspace, emptyMap(), canAdmin), 48.dp)
+        val person = conversation.directPerson
+        val profileLink = if (person != null) {
+            Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "View profile", role = Role.Button) {
+                openProfile(person.id)
+            }.padding(vertical = 4.dp)
+        } else Modifier
+        Row(
+            Modifier.fillMaxWidth().then(profileLink),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ChatConversationIcon(conversation, 48.dp)
             Column(Modifier.weight(1f)) {
                 Text(if (dm) title else "#$title", style = MaterialTheme.typography.titleLarge)
                 Text(when {
@@ -200,6 +226,7 @@ internal fun ChannelManagement(
                     else -> "Public channel"
                 }, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
+            if (person != null) ProfileChevron()
         }
         channel.text("topic").takeIf { it.isNotBlank() }?.let { Text(it) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -227,16 +254,7 @@ internal fun ChannelManagement(
     }
     ManageCard("Members · ${data.optLong("member_count")}") {
         data.values("members").forEach { person ->
-            val personName = person.text("display_name").ifBlank { person.text("name", "Member") }
-            val role = if (person.flag("manager")) "Manager" else if (person.text("role") == "guest") "Guest" else null
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                ChatAvatar(api.person(person, workspace), 32.dp, showPresence = true)
-                Column {
-                    Text(personName)
-                    if (role != null) Text(role, style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
+            ConversationMember(person, workspace, api, showDisplayName, viewer, ::openProfile)
         }
         if (data.optLong("member_count") > data.values("members").size || manage) {
             FlowRow {
@@ -326,7 +344,8 @@ internal fun ChannelManagement(
             }) { Text(if (dm) "Convert" else "Save") }
         }, dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancel") } })
     members?.let { mode ->
-        ChannelMembers(mode, base, id, data.optLong("viewer"), manage && !archived, locked, api, actions) { members = null }
+        ChannelMembers(mode, base, id, workspace, viewer, showDisplayName, manage && !archived, locked, api, actions,
+            onOpenProfile = ::openProfile) { members = null }
     }
     if (showPins) ChannelPins(path, api, actions, onClose = { showPins = false }) { message, thread ->
         showPins = false
@@ -335,15 +354,53 @@ internal fun ChannelManagement(
 }
 
 @Composable
+private fun ProfileChevron() {
+    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(20.dp),
+        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun ConversationMember(
+    row: JSONObject,
+    workspace: Long,
+    api: ChatApi,
+    showDisplayName: Boolean,
+    viewer: Long,
+    onOpenProfile: (Long) -> Unit,
+    onManage: (() -> Unit)? = null,
+) {
+    val person = api.person(row, workspace)
+    val name = if (showDisplayName) row.text("display_name").ifBlank { person.name } else person.name
+    val role = when {
+        row.flag("manager") -> "Manager"
+        row.text("role") == "guest" -> "Guest"
+        else -> ""
+    }
+    PanelRow(
+        title = if (person.id == viewer) "$name (you)" else name,
+        subtitle = role,
+        onClick = { onOpenProfile(person.id) },
+        leading = { ChatAvatar(person, 34.dp, showPresence = true) },
+        trailing = {
+            if (onManage != null) ChatIconButton(Icons.Outlined.MoreVert, "Manage $name", onManage)
+            else ProfileChevron()
+        },
+    )
+}
+
+@Composable
 private fun ChannelMembers(
     mode: String,
     base: String,
     id: Long,
+    workspace: Long,
     viewer: Long,
+    showDisplayName: Boolean,
     manage: Boolean,
     locked: Boolean,
     api: ChatApi,
     actions: ManageActions,
+    onOpenProfile: (Long) -> Unit,
     close: () -> Unit,
 ) {
     var query by remember(mode, id) { mutableStateOf("") }
@@ -386,10 +443,15 @@ private fun ChannelMembers(
             Column(Modifier.heightIn(max = 335.dp).verticalScroll(rememberScrollState())) {
                 result.forEach { person ->
                     val own = person.optLong("id") == viewer
-                    val name = person.text("display_name").ifBlank { person.text("name", "Member") }
-                    TextButton(enabled = !actions.busy && !own && (adding || manage), onClick = {
-                        if (adding) update("add", person.optLong("id")) else selected = person
-                    }) { Text(if (own) "$name (you)" else name) }
+                    if (adding) {
+                        val name = person.text("display_name").ifBlank { person.text("name", "Member") }
+                        TextButton(enabled = !actions.busy && !own, onClick = { update("add", person.optLong("id")) }) {
+                            Text(name)
+                        }
+                    } else {
+                        ConversationMember(person, workspace, api, showDisplayName, viewer, onOpenProfile,
+                            onManage = if (!actions.busy && !own && manage) ({ selected = person }) else null)
+                    }
                 }
             }
             if (next > 0) TextButton(onClick = { page = next }) { Text("Load more") }

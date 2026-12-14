@@ -5,9 +5,16 @@ import androidx.test.platform.app.InstrumentationRegistry
 import chat.supersimple.app.ChatApplication
 import coil3.decode.DataSource
 import coil3.request.CachePolicy
+import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlinx.coroutines.runBlocking
 import okhttp3.Cookie
 import okhttp3.HttpUrl
@@ -20,6 +27,67 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatStorageTest {
+    @Test
+    fun revalidatesImageResponsesWithinTheSession() = runBlocking {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ChatApplication
+        val image = ByteArrayOutputStream().also {
+            Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it)
+        }.toByteArray()
+        val connections = LinkedBlockingQueue<List<String>>()
+        ServerSocket(0, 0, InetAddress.getByName("127.0.0.1")).use { listener ->
+            val server = "http://127.0.0.1:${listener.localPort}/".toHttpUrl()
+            val tag = "\"fixture-image\""
+            val cacheHeaders = "Cache-Control: private, no-cache\r\nETag: $tag\r\nConnection: close\r\n" +
+                "Vary: Cookie, Authorization, Accept-Language\r\nSet-Cookie: chat=discarded-response-cookie\r\n"
+            thread(isDaemon = true) {
+                runCatching {
+                    repeat(3) {
+                        listener.accept().use { client ->
+                            client.soTimeout = 5000
+                            val input = client.getInputStream().bufferedReader()
+                            val headers = generateSequence(input::readLine).takeWhile(String::isNotEmpty).toList()
+                            connections.add(headers)
+                            val cached = headers.any { it.equals("If-None-Match: $tag", ignoreCase = true) }
+                            val output = client.getOutputStream()
+                            if (cached) {
+                                output.write("HTTP/1.1 304 Not Modified\r\n$cacheHeaders\r\n".toByteArray())
+                            } else {
+                                output.write(("HTTP/1.1 200 OK\r\n${cacheHeaders}Content-Type: image/png\r\n" +
+                                    "Content-Length: ${image.size}\r\n\r\n").toByteArray())
+                                output.write(image)
+                            }
+                        }
+                    }
+                }
+            }
+            try {
+                val api = ChatApi(server, app.storage)
+                val token = "fixture-cache-account-a"
+                saveCookie(api, server, token, future())
+                val request = ImageRequest.Builder(app).data(api.url("/files/image")).build()
+                repeat(2) { index ->
+                    val result = app.imageLoader(api).execute(request)
+                    if (result is ErrorResult) throw AssertionError("Image request ${index + 1} failed", result.throwable)
+                    assertTrue(result is SuccessResult)
+                }
+                val cacheFiles = app.storage.imageCacheDirectory(server).walkTopDown().filter(File::isFile)
+                    .map(File::readText).toList()
+                assertTrue(cacheFiles.any { "Vary: Accept-Language" in it })
+                assertFalse(cacheFiles.any { token in it || "discarded-response-cookie" in it })
+                saveCookie(api, server, "fixture-cache-account-b", future())
+                assertTrue(app.imageLoader(api).execute(request) is SuccessResult)
+                val headers = List(3) { requireNotNull(connections.poll(5, TimeUnit.SECONDS)) }
+                val conditionalRequests = headers.map { request ->
+                    request.any { it.equals("If-None-Match: $tag", ignoreCase = true) }
+                }
+                assertEquals(listOf(false, true, false), conditionalRequests)
+            } finally {
+                app.clearAccountImages()
+                app.storage.clear(server)
+            }
+        }
+    }
+
     @Test
     fun restoresPendingBrowserSignInAfterSignedOutStartup() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -105,6 +173,10 @@ class ChatStorageTest {
                 parentFile?.mkdirs()
                 writeText("first account attachment")
             }
+            val cachedImage = storage.imageCacheDirectory(server).resolve("account-fixture").apply {
+                parentFile?.mkdirs()
+                writeText("first account image response")
+            }
 
             val reconnect = ChatApi(server, storage)
             assertEquals(firstBinding, reconnect.sessionBinding)
@@ -112,6 +184,7 @@ class ChatStorageTest {
             assertEquals("first account queued message", storage.get(server, "pending"))
             assertEquals("first account draft", storage.draft(server, firstBinding, "1:1:2:0"))
             assertTrue(cachedAttachment.isFile)
+            assertTrue(cachedImage.isFile)
 
             saveCookie(reconnect, server, "fixture-account-a", 1)
             assertNull(reconnect.sessionBinding)
@@ -127,6 +200,7 @@ class ChatStorageTest {
             assertEquals("", storage.draft(server, secondBinding, "1:1:2:0"))
             assertEquals(0L, storage.workspace(server))
             assertFalse(cachedAttachment.exists())
+            assertFalse(cachedImage.exists())
             assertEquals("other server state", storage.get(other, "root"))
             assertEquals(secondBinding, ChatApi(server, storage).sessionBinding)
             assertFalse(storage.saveAccountValue(server, firstBinding, "pending", "late queued message"))
@@ -142,7 +216,8 @@ class ChatStorageTest {
 
     private fun saveCookie(api: ChatApi, server: HttpUrl, token: String, expiry: Long) {
         val cookie = Cookie.Builder().name("chat").value(token).hostOnlyDomain(server.host)
-            .secure().path("/").expiresAt(expiry).build()
+            .apply { if (server.isHttps) secure() }
+            .path("/").expiresAt(expiry).build()
         api.client.cookieJar.saveFromResponse(server, listOf(cookie))
     }
 

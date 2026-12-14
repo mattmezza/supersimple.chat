@@ -8,6 +8,7 @@ import androidx.core.content.ContextCompat
 import chat.supersimple.app.data.ChatApi
 import chat.supersimple.app.data.ChatApiException
 import com.github.mattmezza.videocalls.android.CallStatus
+import com.github.mattmezza.videocalls.android.CameraBlur
 import com.github.mattmezza.videocalls.android.CameraTile
 import com.github.mattmezza.videocalls.android.JoinCredentials
 import com.github.mattmezza.videocalls.android.RoomState
@@ -55,6 +56,7 @@ internal data class CallView(
     val thread: Long? = null,
     val canEnd: Boolean = false,
     val recordingsAvailable: Boolean = false,
+    val mirrorLocalVideo: Boolean = true,
     val video: Boolean = false,
     val minimized: Boolean = false,
     val foreground: Boolean = true,
@@ -136,8 +138,9 @@ class CallController(context: Context, private val scope: CoroutineScope) {
                 val video = info.optString("mode") == "video"
                 val thread = info.optLong("thread").takeIf { it > 0 }
                 update { copy(video = video, thread = thread, canEnd = info.optBoolean("can_end"),
-                    recordingsAvailable = info.optBoolean("recordings")) }
+                    recordingsAvailable = info.optBoolean("recordings"), mirrorLocalVideo = info.optBoolean("mirror_local_video", true)) }
                 val visible = state.value.foreground
+                val background = preferences.getString("camera-background", null)
                 resumeCamera = !visible && video && camera
                 route = CallAudio(app, video) { output -> update { copy(audioOutput = output) } }
                 val engine = VideocallsRoom(app, request.api.origin, {
@@ -149,10 +152,13 @@ class CallController(context: Context, private val scope: CoroutineScope) {
                         }
                         throw failure
                     }
+                    val credentials = JoinCredentials.fromJson(admission)
                     admitted = true
                     update { copy(self = admission.optString("participant"), canEnd = admission.optBoolean("can_end")) }
-                    JoinCredentials.fromJson(admission)
-                }, shouldRecord(), visible && video && camera)
+                    if (roomEvents == null) roomEvents = scope.launch { watchRoom(request, roomId) }
+                    credentials
+                }, microphoneInitially = shouldRecord(), cameraInitially = visible && video && camera,
+                    cameraBlurInitially = CameraBlur.entries.firstOrNull { it.name == background } ?: CameraBlur.OFF)
                 update { copy(engine = engine) }
                 engine.start()
                 engine.state.collect { media ->
@@ -162,10 +168,7 @@ class CallController(context: Context, private val scope: CoroutineScope) {
                         keepAudio()
                     }
                     when (media.status) {
-                        CallStatus.CONNECTED -> {
-                            if (roomEvents == null) roomEvents = scope.launch { watchRoom(request, roomId) }
-                        }
-                        CallStatus.LEFT -> finish(media.error, notifyServer = !media.replaced)
+                        CallStatus.LEFT -> finish(media.error, notifyServer = false)
                         CallStatus.FAILED -> CallProgressService.stop(app, callInstance)
                         else -> Unit
                     }
@@ -192,6 +195,12 @@ class CallController(context: Context, private val scope: CoroutineScope) {
         if ((current.state.value.localCamera != null) == enabled) {
             preferences.edit().putBoolean("camera", enabled).apply()
         }
+    }
+
+    internal fun cameraBlur(mode: CameraBlur) {
+        val engine = state.value.engine ?: return
+        engine.setCameraBlur(mode)
+        preferences.edit().putString("camera-background", mode.name).apply()
     }
 
     internal fun shareScreen(permission: Intent) = state.value.engine?.shareScreen(permission)
@@ -273,8 +282,10 @@ class CallController(context: Context, private val scope: CoroutineScope) {
     internal fun retry() {
         val current = state.value
         val request = current.request ?: return
+        val room = current.room ?: return
+        if (current.media.status != CallStatus.FAILED) return
         finish(notifyServer = false)
-        open(CallRequest(request.api, request.workspace, request.channel, request.title, current.video, current.room))
+        open(CallRequest(request.api, request.workspace, request.channel, request.title, current.video, room))
     }
 
     internal fun end() = roomAction("end") { finish(notifyServer = false) }
@@ -331,7 +342,11 @@ class CallController(context: Context, private val scope: CoroutineScope) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                if (state.value.request === request) update { copy(message = failure.message ?: "Could not update the call.") }
+                if (state.value.request === request) {
+                    if (action == "end" && failure is ChatApiException && failure.status == 409) {
+                        finish(failure.message, notifyServer = false)
+                    } else update { copy(message = failure.message ?: "Could not update the call.") }
+                }
             }
         }
     }

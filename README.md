@@ -193,7 +193,7 @@ The dedicated database preserves conversation URLs under the new hostname, invit
 
 ### Audio and video calls
 
-Deploy [Videocalls](https://github.com/mattmezza/videocalls/tree/v0.2.0) as a separate service using its [deployment guide](https://github.com/mattmezza/videocalls/blob/v0.2.0/docs/deployment.md). Set its `origin` to the exact public URL of your Super Simple Chat instance. Configure the public media address, UDP range, and TURN endpoints on Videocalls. Super Simple Chat serves the [v0.2.0 browser SDK](https://github.com/mattmezza/videocalls/blob/v0.2.0/sdk/videocalls.mjs) from its own origin.
+Deploy [Videocalls](https://github.com/mattmezza/videocalls/tree/v0.3.0) as a separate service using its [deployment guide](https://github.com/mattmezza/videocalls/blob/v0.3.0/docs/deployment.md). Set its `origin` to the exact public URL of your Super Simple Chat instance. Configure the public media address, UDP range, and TURN endpoints on Videocalls. Super Simple Chat serves the [v0.3.0 browser SDK](https://github.com/mattmezza/videocalls/blob/v0.3.0/sdk/videocalls.mjs) from its own origin.
 
 | Setting | Example |
 | --- | --- |

@@ -115,8 +115,12 @@ const char *person_alternate(Json *, bool);
     profile ".name," user ".name)"
 #define CHAT_GROUP_DM(channel) \
     channel ".kind='dm' AND (" channel ".name LIKE 'group-%' OR " channel ".name LIKE 'slack-%' OR " channel ".name LIKE 'retired-%')"
+#define CHAT_SELF_DM(channel, actor) \
+    channel ".kind='dm' AND " channel ".name='self-'||" actor
 #define CHAT_CONVERSATION_NAME(channel, actor, preference, peer_name) \
-    "CASE WHEN " CHAT_GROUP_DM(channel) " THEN coalesce((SELECT group_concat(person, ', ') FROM (SELECT " \
+    "CASE WHEN " CHAT_SELF_DM(channel, actor) " THEN (SELECT " CHAT_USER_NAME("self",preference) \
+    "||' (you)' FROM workspace_people self WHERE self.workspace_id=" channel ".workspace_id AND self.id=" actor ") " \
+    "WHEN " CHAT_GROUP_DM(channel) " THEN coalesce((SELECT group_concat(person, ', ') FROM (SELECT " \
     CHAT_USER_NAME("u2",preference) " person FROM channel_members x JOIN workspace_people u2 ON u2.id=x.user_id " \
     "AND u2.workspace_id=" channel ".workspace_id WHERE x.channel_id=" channel ".id AND x.user_id<>" actor \
     " ORDER BY x.user_id LIMIT 8)), 'Group message') WHEN " channel ".kind='dm' THEN " \
@@ -133,7 +137,8 @@ bool channel_manage(const Context *);
     channel ".posting='selected' AND " membership ".may_post=1))"
 bool channel_post_allowed(sqlite3 *, Id channel, Id user);
 bool thread_locked(sqlite3 *, Id channel, Id thread);
-void workspace_threads(const Context *, Json *, Id before, Id after, Id through, const char *filter);
+bool joined_channel_filter(const Context *, Id channel);
+void workspace_threads(const Context *, Json *, Id before, Id after, Id through, const char *filter, Id channel);
 Id latest_thread_reply(const Context *, Id thread);
 bool save_thread_read(const Context *, Id thread, Id through);
 bool save_channel_read(const Context *, Id through);
@@ -220,7 +225,7 @@ Json *push_activity_rows(sqlite3 *, Id, Id, Id, bool native);
 #define CHAT_PUSH_ACTIVITY_ALLOWED(clock) \
     "coalesce(p.push,1)=1 AND coalesce(p.notify,'mentions')<>'nothing' " \
     "AND (a.reason>1 OR p.notify='all') AND " CHAT_NOT_SNOOZED(clock) \
-    "AND c.archived IS NULL AND msg.deleted_at IS NULL AND " CHAT_CHANNEL_NOT_MUTED("c","a.user_id") \
+    "AND c.archived IS NULL AND msg.deleted_at IS NULL AND msg.system_event='' AND " CHAT_CHANNEL_NOT_MUTED("c","a.user_id") \
     "AND a.created>" clock "-86400 "
 bare_response *bot_channels(bare_request *);
 bare_response *bot_messages(bare_request *);
@@ -302,7 +307,7 @@ bare_response *room_action(bare_request *);
 bool meeting_configure(app_state *);
 bool meeting_recordings_enabled(const app_state *);
 bool meeting_recording_ticket(const Context *, const char *room, Id thread, const char *ticket);
-bool meeting_recording_saved(const Context *, const char *room, Id message, const char *ticket);
+bool meeting_recording_saved(const Context *, const char *room, const char *ticket);
 void meeting_task(void *, const bare_worker_control *);
 bare_response *archive_import(bare_request *);
 bare_response *archive_export(bare_request *);

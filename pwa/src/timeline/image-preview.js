@@ -37,18 +37,23 @@ export function loadPreview(image, source, ready, failed) {
 }
 
 export function loadAttachmentImages(content) {
-  if (document.documentElement.dataset.previews === "false") return;
   for (const image of content.querySelectorAll("img[data-image-src]:not([src])")) {
-    const frame = image.parentElement;
-    loadPreview(image, image.dataset.imageSrc, () => {
-      const width = image.naturalWidth, height = image.naturalHeight;
-      if (width !== +image.getAttribute("width") || height !== +image.getAttribute("height")) {
-        const layout = previewSize(width, height);
-        if (layout) frame.style.cssText += ";" + layout;
-      }
-      frame.dataset.imageState = "ready";
-    }, () => {
-      frame.dataset.imageState = "failed";
-    });
+    loadAttachmentImage(image);
   }
+}
+
+export function loadAttachmentImage(image) {
+  if (document.documentElement.dataset.previews === "false" || image.hidden || image.hasAttribute("src")) return;
+  const frame = image.parentElement;
+  loadPreview(image, image.dataset.imageSrc, () => {
+    if (image.hidden) return;
+    const width = image.naturalWidth, height = image.naturalHeight;
+    if (width !== +image.getAttribute("width") || height !== +image.getAttribute("height")) {
+      const layout = previewSize(width, height);
+      if (layout) frame.style.cssText += ";" + layout;
+    }
+    frame.dataset.imageState = "ready";
+  }, () => {
+    if (!image.hidden) frame.dataset.imageState = "failed";
+  });
 }

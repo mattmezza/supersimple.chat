@@ -191,7 +191,8 @@ internal fun MinimizedCall(
                         val engine = view.engine
                         if (preview != null && engine != null) {
                             VideoViewport(engine, preview, Modifier.fillMaxSize(),
-                                mirror = preview == view.media.localCamera && view.media.frontCamera, zoomEnabled = false)
+                                mirror = preview == view.media.localCamera && view.media.frontCamera && view.mirrorLocalVideo,
+                                zoomEnabled = false)
                         } else Icon(Icons.Outlined.Call, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
                     }
                 }

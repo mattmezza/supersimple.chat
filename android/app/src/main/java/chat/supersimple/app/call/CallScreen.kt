@@ -30,6 +30,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BluetoothAudio
+import androidx.compose.material.icons.outlined.BlurOn
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.CallEnd
 import androidx.compose.material.icons.outlined.Cameraswitch
@@ -89,6 +90,8 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import chat.supersimple.app.data.ChatApi
 import com.github.mattmezza.videocalls.android.CallStatus
+import com.github.mattmezza.videocalls.android.CameraBlur
+import com.github.mattmezza.videocalls.android.CameraBlurStatus
 import com.github.mattmezza.videocalls.android.CameraTile
 import com.github.mattmezza.videocalls.android.TrackKind
 import kotlinx.coroutines.delay
@@ -173,6 +176,7 @@ private fun CallScreen(
     val context = LocalContext.current
     var showMore by remember { mutableStateOf(false) }
     var showDevices by remember { mutableStateOf(false) }
+    var showBackground by remember { mutableStateOf(false) }
     var confirmEnd by remember { mutableStateOf(false) }
     var openInBrowser by remember { mutableStateOf(false) }
     var browserUnavailable by remember { mutableStateOf(false) }
@@ -213,6 +217,12 @@ private fun CallScreen(
                 DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
                     DropdownMenuItem(text = { Text("Switch camera") }, enabled = view.media.localCamera != null,
                         onClick = { showMore = false; controller.switchCamera() })
+                    DropdownMenuItem(
+                        text = { Text("Camera background") },
+                        leadingIcon = { Icon(Icons.Outlined.BlurOn, contentDescription = null) },
+                        enabled = engine != null,
+                        onClick = { showMore = false; showBackground = true },
+                    )
                     if (screenId != null) DropdownMenuItem(text = { Text("Clear annotations") },
                         onClick = { showMore = false; controller.annotate(screenId, null) })
                     if (view.canEnd) DropdownMenuItem(text = { Text("End call for everyone") }, enabled = connected,
@@ -230,6 +240,15 @@ private fun CallScreen(
         if (recordings.isNotBlank()) Text("Recording · $recordings", color = MaterialTheme.colorScheme.error)
         (view.message ?: view.media.error ?: view.media.microphoneError ?: view.media.audioOutputError)
             ?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (view.media.localCamera != null) {
+            when (view.media.cameraBlurStatus) {
+                CameraBlurStatus.PENDING -> Text("Applying background blur…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                CameraBlurStatus.UNAVAILABLE -> view.media.cameraBlurError?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error)
+                }
+                else -> Unit
+            }
+        }
         if (view.media.status == CallStatus.FAILED) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Button(onClick = controller::retry) { Text("Try again") }
@@ -247,7 +266,7 @@ private fun CallScreen(
                     val member = remoteParticipants.firstOrNull { it.id == id }
                     ParticipantTile(engine, track, if (local) "You" else person?.name ?: "Participant",
                         if (local) view.media.microphone else member?.audio == true,
-                        view.media.speaker == id, local && view.media.frontCamera, modifier,
+                        view.media.speaker == id, local && view.media.frontCamera && view.mirrorLocalVideo, modifier,
                         if (view.canEnd && !local && person != null) ({ confirmRemove = person }) else null)
                 }
                 if (screen != null && screenId != null) {
@@ -298,6 +317,10 @@ private fun CallScreen(
     if (showDevices) AudioOutputSheet(view.audioOutput, { showDevices = false }) { id ->
         if (controller.selectRoute(id)) showDevices = false
     }
+    if (showBackground) CameraBackgroundSheet(view.media.cameraBlur, { showBackground = false }) { mode ->
+        controller.cameraBlur(mode)
+        showBackground = false
+    }
     missingPermission?.let { permission ->
         AlertDialog(
             onDismissRequest = { missingPermission = null },
@@ -318,12 +341,8 @@ private fun CallScreen(
         title = { Text("Open conversation in browser?") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val features = when {
-                    view.video && view.recordingsAvailable -> "Use camera blur or start a call recording in the browser."
-                    view.recordingsAvailable -> "Start a call recording in the browser."
-                    else -> "Use camera blur in the browser."
-                }
-                Text("$features Opening the conversation will leave this Android call.")
+                if (view.recordingsAvailable) Text("Start a call recording in the browser.")
+                Text("Opening the conversation will leave this Android call.")
                 if (browserUnavailable) Text("This device doesn’t have a browser that can open the conversation.",
                     color = MaterialTheme.colorScheme.error)
             }
@@ -344,6 +363,30 @@ private fun CallScreen(
     if (confirmEnd) Confirmation("End call for everyone?", "End call", { confirmEnd = false }) { controller.end() }
     confirmRemove?.let { person ->
         Confirmation("Remove ${person.name} from the call?", "Remove", { confirmRemove = null }) { controller.remove(person.id) }
+    }
+}
+
+@Composable
+@OptIn(ExperimentalMaterial3Api::class)
+private fun CameraBackgroundSheet(selected: CameraBlur, onDismiss: () -> Unit, select: (CameraBlur) -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Text("Camera background", style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.padding(start = 24.dp, top = 4.dp, bottom = 12.dp))
+        Column(Modifier.fillMaxWidth().selectableGroup().padding(bottom = 16.dp)) {
+            listOf(CameraBlur.OFF, CameraBlur.PORTRAIT, CameraBlur.STANDARD).forEach { mode ->
+                val label = when (mode) {
+                    CameraBlur.OFF -> "Off"
+                    CameraBlur.PORTRAIT -> "Portrait blur"
+                    CameraBlur.STANDARD -> "Standard blur"
+                }
+                Row(Modifier.fillMaxWidth().selectable(mode == selected, role = Role.RadioButton, onClick = { select(mode) })
+                    .padding(horizontal = 24.dp, vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    RadioButton(mode == selected, onClick = null)
+                }
+            }
+        }
     }
 }
 

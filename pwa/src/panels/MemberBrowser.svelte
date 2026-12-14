@@ -5,7 +5,7 @@
   import Icon from "./Icon.svelte";
   import { alternate, conversation, date, name, presence, size } from "./presentation.js";
 
-  let { read, base, key, view, target = 0, label, filters, setUrl, picked = [], onPick, onAction } = $props();
+  let { read, base, key, view, target = 0, label, filters, setUrl, picked = [], self, onPick, onAction } = $props();
   let channels = $derived(view === "channels");
   let workspaceMembers = $derived(view === "permissions");
   let settingsList = $derived(workspaceMembers || view === "invites");
@@ -27,7 +27,13 @@
   let data = $state({});
   let pending = $state(true);
   let message = $state("");
-  let availableRecipients = $derived(message ? [] : rows.filter(row => !picked.some(person => person.id === row.id)));
+  const selfSelected = $derived(picked.some(person => person.id === self?.id));
+  const selfMatches = $derived(self && !picked.length && !index &&
+    [self.name, self.display_name, "you", "message yourself"].some(value => value?.toLocaleLowerCase().includes(q.trim().toLocaleLowerCase())));
+  const availableRecipients = $derived(message || selfSelected ? [] : [
+    ...(selfMatches ? [self] : []),
+    ...rows.filter(row => row.id !== self?.id && !picked.some(person => person.id === row.id)),
+  ]);
   let actionPending = $state(false);
   let field = $state();
   let request, timer, results, browser;
@@ -96,6 +102,11 @@
     }
   }
 
+  function recipientName(row) {
+    const own = row.id === self?.id;
+    return name(row, own ? self.show_display : data.show_display) + (own ? " (you)" : "");
+  }
+
   function dismissPicker() {
     pickerOpen = false;
     activeRecipient = null;
@@ -125,7 +136,7 @@
       event.preventDefault();
       if (pickerOpen) {
         const row = availableRecipients.find(row => row.id === activeRecipient) || availableRecipients[0];
-        if (row) pickRecipient(row.id, name(row, data.show_display));
+        if (row) pickRecipient(row.id, recipientName(row));
       } else pickerOpen = true;
     }
   }
@@ -188,7 +199,7 @@
         {/each}
         <div class="dm-recipient-search"><Icon name="search"/>
           <input id="dm-recipient-search" role="combobox" type="text" maxlength="80" autocomplete="off" enterkeyhint="search"
-            aria-label={'To, ' + label} placeholder={picked.length ? "Add people" : label}
+            aria-label={'To, ' + label} placeholder={selfSelected ? "Only you" : picked.length ? "Add people" : label}
             aria-autocomplete="list" aria-controls={pickerId} aria-expanded={pickerOpen}
             aria-activedescendant={pickerOpen && activeRecipient !== null ? pickerId + "-" + activeRecipient : undefined}
             bind:this={field} bind:value={q} onfocus={() => pickerOpen = true} onclick={() => pickerOpen = true} onkeydown={recipientKeys}
@@ -215,16 +226,19 @@
           {#if pending || message}
             <p class="caption" data-pending-placeholder={pending ? "" : undefined}>{pending ? "Loading results…" : message}</p>
           {:else}
-            <EmptyState icon="users" compact message={q.trim() ? "No matching teammates to add." : "No teammates to add."} />
+            <EmptyState icon="users" compact message={selfSelected ? "Remove yourself to message someone else." : q.trim() ? "No matching teammates to add." : "No teammates to add."} />
           {/if}
         {/if}
         <div id={pickerId} role="listbox" aria-label="Teammates">
           {#each availableRecipients as row (row.id)}
-            {@const label = name(row, data.show_display)}
+            {@const label = recipientName(row)}
             <button type="button" role="option" tabindex="-1" id={pickerId + "-" + row.id} class="people-row"
               data-pick={row.id} data-name={label} aria-selected={activeRecipient === row.id}
               onmousedown={(event) => event.preventDefault()} onclick={() => pickRecipient(row.id, label)}>
-              {@render personDetails(row)}<Icon name="plus"/>
+              {#if row.id === self?.id}
+                <Avatar person={row}/><span><b>{label}</b><small>Message yourself</small></span>
+              {:else}{@render personDetails(row)}{/if}
+              <Icon name="plus"/>
             </button>
           {/each}
         </div>
@@ -351,7 +365,7 @@
       {/if}
     </div>
   </div>
-  {#if !settingsList}{@render pagination()}{/if}
+  {#if !settingsList && !selfSelected}{@render pagination()}{/if}
   </div>
 </div>
 

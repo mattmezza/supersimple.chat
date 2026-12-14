@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -25,6 +26,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,12 +35,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import java.text.DateFormat
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -90,7 +96,13 @@ internal fun ChatIconButton(
 }
 
 @Composable
-internal fun ChatAvatar(person: ChatPerson, size: Dp = 36.dp, showPresence: Boolean = false, icon: ImageVector? = null) {
+internal fun ChatAvatar(
+    person: ChatPerson,
+    size: Dp = 36.dp,
+    showPresence: Boolean = false,
+    icon: ImageVector? = null,
+    shape: Shape = RoundedCornerShape(9.dp),
+) {
     val scheme = MaterialTheme.colorScheme
     val (background, foreground) = when (person.color) {
         "pink" -> Color(0xFFF8DCE9) to Color(0xFF873658)
@@ -103,14 +115,14 @@ internal fun ChatAvatar(person: ChatPerson, size: Dp = 36.dp, showPresence: Bool
     }
     Box(Modifier.size(size)) {
         Box(
-            modifier = Modifier.matchParentSize().clip(RoundedCornerShape(9.dp)).background(background),
+            modifier = Modifier.matchParentSize().clip(shape).background(background),
             contentAlignment = Alignment.Center,
         ) {
             if (icon != null) {
                 Icon(icon, contentDescription = null, modifier = Modifier.size(size * 0.55f), tint = foreground)
             } else {
                 Text(
-                    initials(person.name),
+                    person.initials.ifBlank { initials(person.name.removeSuffix(" (you)")) },
                     color = foreground,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = (size.value * 0.37f).sp,
@@ -132,7 +144,37 @@ internal fun ChatAvatar(person: ChatPerson, size: Dp = 36.dp, showPresence: Bool
                     .border(2.dp, scheme.surface, CircleShape),
             )
         }
+        if (icon == null && person.statusEmoji.isNotBlank()) {
+            AvatarStatus(person, Modifier.align(Alignment.BottomStart).offset(x = (-3).dp, y = 2.dp))
+        }
     }
+}
+
+@Composable
+private fun AvatarStatus(person: ChatPerson, modifier: Modifier) {
+    if (isStatusActive(person.statusUntil)) {
+        val colors = MaterialTheme.colorScheme
+        Box(
+            modifier.size(18.dp).background(colors.surface, CircleShape).border(1.dp, colors.outlineVariant, CircleShape)
+                .clearAndSetSemantics { contentDescription = person.statusText.ifBlank { person.statusEmoji } },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(person.statusEmoji, color = colors.onSurface, fontSize = 11.sp, lineHeight = 13.sp,
+                maxLines = 1, softWrap = false)
+        }
+    }
+}
+
+@Composable
+internal fun isStatusActive(expiry: Long): Boolean {
+    var visible by remember(expiry) { mutableStateOf(expiry == 0L || expiry > System.currentTimeMillis() / 1000L) }
+    if (expiry > 0L && visible) {
+        LaunchedEffect(expiry) {
+            delay((expiry * 1000L - System.currentTimeMillis()).coerceAtLeast(0L))
+            visible = false
+        }
+    }
+    return visible
 }
 
 @Composable

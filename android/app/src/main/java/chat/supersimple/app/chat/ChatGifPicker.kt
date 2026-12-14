@@ -24,10 +24,12 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -53,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -66,6 +69,8 @@ import chat.supersimple.app.ChatApplication
 import chat.supersimple.app.data.gifChoices
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
+import coil3.decode.BitmapFactoryDecoder
+import coil3.request.ImageRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import java.util.UUID
@@ -108,7 +113,7 @@ internal fun ChatGifPreview(
         busy = true
         error = ""
         try {
-            choices = api.get("/w/$workspace/c/${scope.conversationId}/gifs?q=${Uri.encode(term)}&page=1").gifChoices()
+            choices = api.get("/w/$workspace/c/${scope.conversationId}/gifs?q=${Uri.encode(term)}&page=1&poster=1").gifChoices()
             randomize()
         } catch (failure: Exception) {
             if (failure is CancellationException) throw failure
@@ -240,7 +245,7 @@ internal fun ChatGifPicker(
         }
         try {
             val term = query.trim()
-            val result = api.get("$path?q=${Uri.encode(term)}&page=$page")
+            val result = api.get("$path?q=${Uri.encode(term)}&page=$page&poster=1")
             val newChoices = result.gifChoices()
             val firstNew = choices.size
             choices = choices + newChoices
@@ -331,28 +336,43 @@ internal fun ChatGifPicker(
 }
 
 @Composable
-internal fun ChatGifCard(gif: ChatGif, preview: Boolean) {
+internal fun ChatGifCard(gif: ChatGif, preview: Boolean, autoplay: Boolean) {
     val title = gif.title.ifBlank { "GIF from KLIPY" }
+    val colors = MaterialTheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (preview) {
             val aspect = gif.width.coerceAtLeast(1).toFloat() / gif.height.coerceAtLeast(1)
+            var playing by remember(gif.url, autoplay) { mutableStateOf(autoplay) }
             BoxWithConstraints {
                 val width = minOf(maxWidth, 256.dp, 320.dp * aspect)
-                Box(Modifier.width(width).aspectRatio(aspect).clip(RoundedCornerShape(8.dp))) {
-                    KlipyImage(gif.url, title, Modifier.matchParentSize(), ContentScale.Fit)
-                    Text("Powered by KLIPY", Modifier.align(Alignment.BottomEnd).padding(4.dp)
-                        .clip(RoundedCornerShape(3.dp)).background(Color.Black.copy(alpha = .6f))
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                        color = Color.White, fontSize = 8.sp, lineHeight = 9.sp)
+                Column(Modifier.width(width).clip(RoundedCornerShape(8.dp))) {
+                    val play = if (playing) Modifier else Modifier.clickable(onClickLabel = "Play GIF", role = Role.Button) {
+                        playing = true
+                    }
+                    Box(Modifier.fillMaxWidth().aspectRatio(aspect).then(play), contentAlignment = Alignment.Center) {
+                        KlipyImage(if (playing) gif.url else gif.poster.ifBlank { gif.url }, title,
+                            Modifier.matchParentSize(), ContentScale.Fit, animate = playing)
+                        if (!playing) GifPlayIcon()
+                    }
+                    Text("Powered by KLIPY", Modifier.fillMaxWidth().background(colors.surfaceContainer)
+                        .padding(horizontal = 6.dp, vertical = 3.dp), color = colors.onSurfaceVariant,
+                        fontSize = 9.sp, lineHeight = 11.sp)
                 }
             }
-            if (gif.credit.isNotBlank()) Text(gif.credit, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            if (gif.credit.isNotBlank()) Text(gif.credit, color = colors.onSurfaceVariant,
                 style = MaterialTheme.typography.labelSmall)
         } else {
             Text(title, style = MaterialTheme.typography.bodyMedium)
             KlipyAttribution(gif.credit)
         }
     }
+}
+
+@Composable
+internal fun GifPlayIcon(description: String? = null) {
+    Icon(Icons.Outlined.PlayArrow, description,
+        Modifier.size(36.dp).clip(CircleShape).background(Color.Black.copy(alpha = .64f)).padding(7.dp),
+        tint = Color.White)
 }
 
 @Composable
@@ -364,6 +384,10 @@ private fun KlipyAttribution(credit: String = "", modifier: Modifier = Modifier)
 }
 
 @Composable
-private fun KlipyImage(url: String, label: String, modifier: Modifier, scale: ContentScale) {
-    AsyncImage(url, label, SingletonImageLoader.get(LocalContext.current), modifier = modifier, contentScale = scale)
+private fun KlipyImage(url: String, label: String, modifier: Modifier, scale: ContentScale, animate: Boolean = true) {
+    val context = LocalContext.current
+    val model = remember(context, url, animate) {
+        if (animate) url else ImageRequest.Builder(context).data(url).decoderFactory(BitmapFactoryDecoder.Factory()).build()
+    }
+    AsyncImage(model, label, SingletonImageLoader.get(context), modifier = modifier, contentScale = scale)
 }

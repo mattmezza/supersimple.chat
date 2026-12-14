@@ -1123,7 +1123,6 @@ a {
 }
 .klipy-message { margin: .35rem 0; }
 .klipy-media {
-  position: relative;
   width: min(100%, 22rem, calc(var(--gif-width) * 1px), calc(18rem * var(--gif-width) / var(--gif-height)));
   border-radius: .5rem;
   overflow: hidden;
@@ -1131,18 +1130,34 @@ a {
 }
 .klipy-media img { display: block; width: 100%; height: auto; }
 .klipy-attribution {
-  position: absolute;
-  right: 4px;
-  bottom: 4px;
-  max-width: calc(100% - 8px);
-  padding: 2px 4px;
-  border-radius: 3px;
-  color: white;
-  background: #0009;
-  font-size: .55rem;
-  line-height: 1.15;
+  display: block;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-block-start: 0;
+  border-radius: 0 0 .5rem .5rem;
+  color: var(--muted);
+  background: var(--soft);
+  font-size: .6rem;
+  line-height: 1.2;
   text-align: right;
 }
+.gif-play-label {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  padding: .375rem .625rem;
+  background: var(--canvas);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--control-radius, .5rem);
+  font-size: .75rem;
+  font-weight: 600;
+}
+.gif-control-icon { width: .65rem; height: .7rem; background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); }
+[data-gif-toggle][data-playing="true"] .gif-control-icon { background: linear-gradient(90deg, currentColor 35%, transparent 35% 65%, currentColor 65%); clip-path: none; }
+.message-attachment .attachment-image.paused-gif { display: grid; place-items: center; }
+:root[data-previews=false] .message-attachment .attachment-image.paused-gif { display: none; }
 .klipy-message figcaption { margin-top: .25rem; color: var(--muted); font-size: .75rem; }
 .message-body a {
   color: var(--brand-ink);
@@ -2375,6 +2390,7 @@ a {
 }
 .meeting-tile video { width: 100%; height: 100%; position: absolute; inset: 0; object-fit: contain; background: #10181d; }
 .meeting-tile video[hidden] { display: none; }
+video[data-mirror-video] { transform: scaleX(-1); }
 .meeting-tile span.label {
   position: absolute; bottom: 8px; left: 8px; right: 8px; width: fit-content; max-width: calc(100% - 16px);
   background: #101b20eb; color: #eef7f7; border-radius: var(--control-radius, 6px);
@@ -3605,8 +3621,13 @@ button.mention:hover { text-decoration: underline; }
 .link-preview strong { color: var(--brand-ink); }
 .link-preview small { color: var(--muted); font-size: .72rem; }
 :root[data-link-previews="false"] .link-preview { display: none; }
-.files-filters { display: grid; grid-template-columns: minmax(12rem,1fr) minmax(9rem,13rem) auto; gap: 8px; margin: 0 0 12px; }
+.files-page { container-type: inline-size; }
+.files-filters { display: grid; grid-template-columns: minmax(10rem,1fr) repeat(2,minmax(8rem,12rem)) auto; gap: 8px; margin: 0 0 12px; }
 .files-filters .dialog-search { margin: 0; }
+@container (max-width: 550px) {
+  .files-filters { grid-template-columns: repeat(2,minmax(0,1fr)) auto; }
+  .files-filters .dialog-search { grid-column: 1 / -1; }
+}
 .shared-file > div:nth-child(2) { flex: 1; min-width: 0; }
 .shared-file .file-row-actions { flex: 0 0 auto; }
 .shared-file small { display: block; color: var(--muted); }
@@ -3687,8 +3708,6 @@ button.mention:hover { text-decoration: underline; }
   .channel-resources { gap: 4px; padding-inline: 6px; }
   .bookmark-item a span, .bookmark-folder summary span { max-width: 12ch; }
   .pin-row { grid-template-columns: minmax(0,1fr); }
-  .files-filters { grid-template-columns: minmax(0,1fr) auto; }
-  .files-filters .dialog-search { grid-column: 1 / -1; }
   .shared-file { flex-wrap: wrap; }
   .shared-file .file-row-actions { margin-inline-start: auto; }
 }
@@ -3735,6 +3754,11 @@ button.mention:hover { text-decoration: underline; }
 .message .message-body, #drawer-body .message .message-body,
 .message-byline, .message blockquote, .result-body {
   font-size: calc(var(--chat-reading-size) + var(--message-scale));
+}
+.message .message-body.emoji-only, #drawer-body .message .message-body.emoji-only {
+  font-size: calc(2.25rem + var(--message-scale));
+  line-height: 1.25;
+  margin-block: .125rem;
 }
 .message-byline { flex-wrap: wrap; column-gap: 8px; row-gap: 1px; }
 .message-byline time { font-size: max(10px, calc(var(--chat-time-size) - 2px + var(--message-scale))); font-weight: 400; color: var(--muted-2); }
@@ -4168,7 +4192,109 @@ button:is(.attach-button,.send-button)[aria-busy="true"] > .icon { display: none
 }
 .message-attachment :is(.message-image,.message-media) { max-width: 100%; margin: 0 auto; border-radius: 0; }
 .message-attachment .message-image { width: auto; object-fit: contain; }
-.message-attachment audio { margin: 5px auto; }
+.message-audio {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  width: min(100%, 325px);
+  margin-top: 8px;
+  padding: 5px 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--panel-radius, 14px);
+  background: var(--soft);
+}
+.message-audio-toggle,
+.message-audio-download {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 44px;
+  border-radius: 10px;
+}
+.message-audio-toggle span {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: var(--brand-ink);
+  background: var(--brand-soft);
+}
+.message-audio-toggle span::after {
+  content: "";
+  width: 11px;
+  height: 13px;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+  margin-left: 2px;
+}
+.message-audio-toggle[data-state="playing"] span::after {
+  clip-path: none;
+  background: linear-gradient(to right, currentColor 0 34%, transparent 34% 66%, currentColor 66% 100%);
+  margin-left: 0;
+}
+.message-audio-toggle[data-state="loading"] span::after {
+  width: 14px;
+  height: 14px;
+  margin-left: 0;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  clip-path: none;
+  background: none;
+}
+.message-audio-toggle:hover span { background: color-mix(in srgb, var(--brand-soft), var(--brand) 12%); }
+.message-audio-download { color: var(--muted); font-size: 15px; }
+.message-audio-download:hover { color: var(--brand-ink); background: var(--brand-soft); }
+.message-audio-body { min-width: 0; }
+.message-audio input[type="range"] {
+  display: block;
+  appearance: none;
+  inline-size: 100%;
+  block-size: 25px;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+  border: 0;
+  background: linear-gradient(to right, var(--brand) var(--audio-progress, 0%), var(--line-strong) 0)
+    center / 100% 4px no-repeat;
+}
+.message-audio input:dir(rtl) {
+  background-image: linear-gradient(to left, var(--brand) var(--audio-progress, 0%), var(--line-strong) 0);
+}
+.message-audio input[type="range"]:disabled { cursor: default; }
+.message-audio input::-webkit-slider-thumb {
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--brand);
+}
+.message-audio input::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--brand);
+}
+.message-audio input:disabled::-webkit-slider-thumb { visibility: hidden; }
+.message-audio input:disabled::-moz-range-thumb { visibility: hidden; }
+.message-audio-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 6px;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+.message-audio-meta small { font-size: inherit; }
+.message-audio [data-audio-error] { color: var(--danger); font-size: 11px; }
+.message-audio-native { grid-template-columns: minmax(0, 1fr) auto; }
+.message-audio-native audio { width: 100%; min-width: 0; }
 .message-attachment .file-card {
   min-height: 0;
   width: 100%;
@@ -4299,6 +4425,7 @@ button:is(.attach-button,.send-button)[aria-busy="true"] > .icon { display: none
 @media (max-width: 620px), (pointer: coarse) {
   .message-attachment .attachment-open { min-height: 44px; }
   .message-attachment .attachment-download { width: 44px; height: 44px; }
+  .message-audio-toggle, .message-audio-download { width: 44px; }
 }
 @media (max-width: 480px) {
   .attachment-viewer .dialog-head .secondary { width: 44px; padding-inline: 0; }

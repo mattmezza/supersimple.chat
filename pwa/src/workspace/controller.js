@@ -3,6 +3,7 @@ import { resizePanels } from "./layout.js";
 import { liveUpdates } from "./live.js";
 import { messageSoundsInBackground } from "./message-sound.js";
 import { unlockNotificationAudio } from "../media/notification-sounds.js";
+import { gifAutoplay, playGifs, toggleGifPlayback, updateGifPlayback } from "../media/gif-playback.js";
 import { incomingCalls } from "./incoming-calls.js";
 import { readLocation, returnLocation, screenLocation } from "../navigation.js";
 import { afterExit } from "../motion.js";
@@ -14,6 +15,7 @@ import { dismissReadNotifications, observeActivity } from "./read-activity.js";
 import { createReactions } from "./reactions.js";
 import { canPost, clockOptions } from "./presentation.js";
 import { loadAttachmentImages } from "../timeline/image-preview.js";
+import { bindAudioMessages } from "../timeline/audio-message.js";
 import { bindSlashCommands, isSlashCommand, watchSlashReplies } from "./slash-commands.js";
 
 export function startWorkspace({
@@ -73,6 +75,7 @@ const local = {
   },
 };
 unlockNotificationAudio();
+bindAudioMessages();
 const notifyMessage = messageSoundsInBackground(local);
 const state = {
   workspace: 0,
@@ -225,6 +228,11 @@ function applyPreferences(me = {}) {
     ["railLabels", "rail_labels", true], ["motion", "reduced_motion", false],
     ["contrast", "high_contrast", false],
   ]) root.dataset[attr] = String(me[key] == null ? fallback : Boolean(me[key]));
+  gifAutoplay.set(Boolean(me.gif_autoplay ?? true) && !me.reduced_motion);
+  if (meeting) {
+    const workspace = state.workspace;
+    void meeting.then(panel => panel.setMirror(workspace, Boolean(me.mirror_local_video ?? true)), () => {});
+  }
   if (previewsWereHidden && root.dataset.previews === "true") loadAttachmentImages(document);
   const key = workspace()?.url_key;
   if (key) {
@@ -241,6 +249,7 @@ function applyPreferences(me = {}) {
   }
 }
 let lastClock = {};
+playGifs.subscribe(updateGifPlayback);
 touchKeyboard.addEventListener("change", () => update({ hideComposerHint: touchKeyboard.matches }));
 
 function updateActivity(count = 0, snoozing = false) {
@@ -479,7 +488,7 @@ function refreshHeader() {
   const dm = channel.kind === "dm";
   updateThreadPosting(channel);
   let timezone = "";
-  if (dm && state.data.me.timezone_warning !== 0) {
+  if (dm && !channel.self_dm && state.data.me.timezone_warning !== 0) {
     const recipients = channel.group_dm ? JSON.parse(channel.recipient_times || "[]") :
       [{ name: channel.name, zone: channel.timezone }];
     const unusual = [];
@@ -1531,7 +1540,7 @@ function openGif(form, initialQuery, trigger, preview = false) {
   const selections = new WeakMap();
   const props = {
     initialQuery,
-    load: (q, page, signal) => api(`${route}?${new URLSearchParams({ q, page })}`, undefined, { signal }),
+    load: (q, page, signal) => api(`${route}?${new URLSearchParams({ q, page, poster: 1 })}`, undefined, { signal }),
     send: async (choice, q) => {
       const target = composerInfo(form);
       if (!form.isConnected || workspace !== target.workspace || channel !== target.channel || thread !== target.thread)
@@ -2744,6 +2753,7 @@ document.addEventListener("click", async (event) => {
   if (!target || event.defaultPrevented || event.button !== 0) return;
   const data = target.dataset;
   try {
+    if (target.hasAttribute("data-gif-toggle")) return toggleGifPlayback(target);
     if (target.matches("button.attachment-image")) {
       const attachment = $(".attachment-open",target.nextElementSibling);
       if (attachment) previewAttachment(attachment);
@@ -2909,12 +2919,13 @@ async function openLocation(params) {
   }, options);
   else if (view === "groups") await panels.groups(+params.get("after") || 0, options);
   else if (view === "files") await panels.files({
-    q: params.get("q") || "", filter: params.get("filter") || "", before: +params.get("before") || 0,
+    q: params.get("q") || "", filter: params.get("filter") || "", channel: +params.get("channel") || 0,
+    before: +params.get("before") || 0,
   }, options);
   else if (view === "profile") await panels.profile(params.get("profile") || +params.get("user"), options);
   else if (view === "saved") await panels.resultPage(view, options);
   else if (view === "threads") await panels.threads({
-    filter: params.get("filter") || "", before: +params.get("before") || 0,
+    filter: params.get("filter") || "", channel: +params.get("channel") || 0, before: +params.get("before") || 0,
     after: +params.get("after") || 0, through: +params.get("through") || 0,
   }, options);
   else if (view === "settings") await panels.settings(params.get("tab") || "general", {

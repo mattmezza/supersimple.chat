@@ -1,16 +1,10 @@
 package chat.supersimple.app.panels
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -21,101 +15,16 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.core.text.HtmlCompat
 import chat.supersimple.app.data.ChatApi
 import chat.supersimple.app.data.PushStatus
 import chat.supersimple.app.data.flag
 import chat.supersimple.app.data.obj as fields
 import chat.supersimple.app.data.text
-import chat.supersimple.app.chat.ChatPhoto
 import org.json.JSONObject
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun ProfileManagement(
-    data: JSONObject,
-    id: Long,
-    base: String,
-    api: ChatApi,
-    actions: ManageActions,
-    onOpenConversation: (Long) -> Unit,
-) {
-    val account = if (id > 0) data else data.optJSONObject("account") ?: JSONObject()
-    val context = LocalContext.current
-    val user = account.optLong("id")
-    val photoVersion = account.optLong("avatar_version")
-    val photo = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) actions.run("Profile photo updated") {
-            api.upload("$base/profile/avatar", context.contentResolver, uri, 4L * 1024 * 1024, multipart = false)
-        }
-    }
-    val name = account.text("display_name").ifBlank { account.text("name", "Profile") }
-    ManageCard(if (id > 0) name else "Your profile") {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(62.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center) {
-                Text(account.text("initials", "?").ifBlank { "?" }, style = MaterialTheme.typography.headlineSmall)
-                if (photoVersion > 0) ChatPhoto(api.url("$base/avatars/$user?v=$photoVersion"), Modifier.matchParentSize())
-            }
-            Column {
-                if (id <= 0 || name != account.text("name")) Text(account.text("name").ifBlank { name })
-                account.text("job_title").takeIf { it.isNotBlank() }?.let { Text(it) }
-                account.text("pronouns").takeIf { it.isNotBlank() }?.let { Text(it) }
-                val availability = account.text("effective_presence", account.text("presence"))
-                if (availability.isNotBlank()) Text(availability.replaceFirstChar(Char::uppercase), color = MaterialTheme.colorScheme.primary)
-            }
-        }
-        val status = listOf(account.text("status_emoji"), account.text("status_text")).filter { it.isNotBlank() }.joinToString(" ")
-        val until = account.optLong("status_until")
-        if (status.isNotBlank() && (until == 0L || until > Instant.now().epochSecond)) Text(status)
-        if (id > 0) {
-            account.text("location").takeIf { it.isNotBlank() }?.let { Text(it) }
-            account.text("timezone").takeIf { it.isNotBlank() }?.let { Text(it) }
-            HtmlCompat.fromHtml(account.text("bio_html"), HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim()
-                .takeIf { it.isNotBlank() }?.let { Text(it) }
-            if (account.flag("can_message") && !account.flag("self")) Button(enabled = !actions.busy, onClick = {
-                actions.run(message = null, refresh = false) {
-                    val target = api.post("$base/settings/dm", fields("user" to id)).getLong("id")
-                    onOpenConversation(target)
-                }
-            }) { Text("Message") }
-        } else {
-            account.text("email").takeIf { it.isNotBlank() }?.let { Text(it) }
-            FlowRow {
-                TextButton(enabled = !actions.busy, onClick = { photo.launch("image/*") }) { Text("Change photo") }
-                if (photoVersion > 0) TextButton(enabled = !actions.busy, onClick = {
-                    actions.run("Profile photo removed") { api.post("$base/account/avatar-remove") }
-                }) { Text("Remove photo") }
-            }
-        }
-    }
-    if (id > 0) return
-    val keys = listOf("first_name" to "First name", "last_name" to "Last name", "display_name" to "Display name",
-        "job_title" to "Job title", "pronouns" to "Pronouns", "location" to "Location", "bio" to "About me")
-    val draft = remember(account) { mutableStateMapOf(*keys.map { (key, _) -> key to account.text(key) }.toTypedArray()) }
-    ManageCard("Edit profile") {
-        keys.forEach { (key, label) ->
-            val limit = when (key) {
-                "job_title", "location" -> 100
-                "pronouns" -> 48
-                "bio" -> 600
-                else -> 80
-            }
-            ManageField(label, draft[key].orEmpty(), { draft[key] = it }, limit, multiline = key == "bio")
-        }
-        Button(enabled = !actions.busy && draft["first_name"].orEmpty().isNotBlank(), onClick = {
-            actions.run("Profile updated") { api.post("$base/account/profile", JSONObject(draft.toMap())) }
-        }) { Text("Save profile") }
-    }
-}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -237,11 +146,11 @@ internal fun PreferenceSettings(
             }
             "calls" -> {
                 text("call_mode", "video"); text("call_status", "In a call"); text("call_emoji", "📞")
-                text("call_sound", "orbit"); flag("incoming_calls", true)
+                text("call_sound", "orbit"); flag("incoming_calls", true); flag("mirror_local_video", true)
             }
             "messages" -> {
                 flag("show_display", false); flag("compact", false); flag("previews", true)
-                flag("show_message_avatars", true); flag("link_previews", true)
+                flag("show_message_avatars", true); flag("link_previews", true); flag("gif_autoplay", true)
                 flag("hide_message_avatars_on_mobile", false); flag("compact_mobile_only", false)
                 text("message_size", "standard"); text("message_time", "clock")
             }
@@ -284,6 +193,7 @@ internal fun PreferenceSettings(
                 val ringing = string("call_sound", "orbit")
                 ManageSwitch("Ring for incoming calls", ringing != "off") { draft["call_sound"] = if (it) "orbit" else "off" }
                 choice("call_mode", "Default call type", "video", listOf("video" to "Video", "voice" to "Voice"))
+                toggle("mirror_local_video", "Mirror my video preview", true)
                 field("call_status", "Status during calls", "In a call")
                 field("call_emoji", "Emoji during calls", "📞", 32)
             }
@@ -292,6 +202,7 @@ internal fun PreferenceSettings(
                 toggle("show_message_avatars", "Show message avatars", true)
                 if (boolean("show_message_avatars", true)) toggle("hide_message_avatars_on_mobile", "Hide avatars on phones", false)
                 toggle("previews", "Show image previews", true)
+                toggle("gif_autoplay", "Autoplay GIFs in messages", true)
                 toggle("link_previews", "Show link previews", true)
                 toggle("compact", "Use compact message spacing", false)
                 if (boolean("compact", false)) toggle("compact_mobile_only", "Use compact spacing only on phones", false)

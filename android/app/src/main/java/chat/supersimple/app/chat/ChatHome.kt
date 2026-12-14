@@ -207,7 +207,11 @@ internal fun ChatHome(state: ChatUiState, hasReleaseNotes: Boolean, onAction: (C
                             group == ChannelSection && state.canCreateChannel -> ChatPanel.NewChannel
                             else -> null
                         }
-                        val expanded = group.id !in collapsed || directOnly
+                        val expanded = when {
+                            directOnly -> true
+                            group == DirectSection -> !state.directMessagesCollapsed
+                            else -> group.id !in collapsed
+                        }
                         item("section:${group.id}") {
                             Row(
                                 Modifier.fillMaxWidth().padding(start = 4.dp, top = 6.dp),
@@ -220,7 +224,12 @@ internal fun ChatHome(state: ChatUiState, hasReleaseNotes: Boolean, onAction: (C
                                             enabled = !directOnly,
                                             onClickLabel = if (expanded) "Collapse ${group.name}" else "Expand ${group.name}",
                                         ) {
-                                            collapsed = if (expanded) collapsed + group.id else collapsed.filterNot { it == group.id }.toLongArray()
+                                            if (group == DirectSection) {
+                                                onAction(ChatAction.SetDirectMessagesCollapsed(expanded))
+                                            } else {
+                                                collapsed = if (expanded) collapsed + group.id
+                                                else collapsed.filterNot { it == group.id }.toLongArray()
+                                            }
                                         }
                                         .padding(horizontal = 6.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -396,7 +405,7 @@ private fun ConversationRow(conversation: ChatConversation, open: () -> Unit, mo
     val unread = conversation.unread > 0
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(9.dp))
-            .background(if (unread) colors.primaryContainer.copy(alpha = 0.34f) else colors.surface)
+            .background(colors.surface)
             .combinedClickable(role = Role.Button, onClick = open, onLongClick = move,
                 onLongClickLabel = "Move to section").padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -411,10 +420,6 @@ private fun ConversationRow(conversation: ChatConversation, open: () -> Unit, mo
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        val status = conversation.directPerson?.statusEmoji.orEmpty()
-        if (status.isNotBlank()) {
-            Text(status, modifier = Modifier.padding(start = 6.dp))
-        }
         if (conversation.callRoom.isNotBlank()) {
             Icon(Icons.Outlined.Videocam, "Call in progress", Modifier.padding(start = 5.dp).size(20.dp), colors.primary)
         }

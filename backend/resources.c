@@ -307,20 +307,24 @@ bare_response *files_overview(bare_request *r)
 {
     Context c;
     if (!context_open(&c,r,false)) return problem(r,403,"Workspace access is required.");
-    const char *needle=query(r,"q"), *filter=query(r,"filter");
-    Id before=integer(query(r,"before"));
+    const char *needle=query(r,"q"), *filter=query(r,"filter"), *channel_text=query(r,"channel");
+    Id before=integer(query(r,"before")), channel=integer(channel_text);
     if (strlen(needle)>160 || before<0 || (*filter && strcmp(filter,"all") && strcmp(filter,"mine"))) {
         context_close(&c);
         return problem(r,422,"Check the file search fields.");
+    }
+    if (*channel_text && strcmp(channel_text,"0") && !joined_channel_filter(&c,channel)) {
+        context_close(&c);
+        return problem(r,404,"Channel unavailable.");
     }
     Json *files=rows(c.db,"SELECT f.id,f.public_id,f.name,f.size,f.mime,f.image_color,m.id message,m.thread_id,m.created,c.id channel,c.kind,c.name slug,"
         "coalesce(" CHAT_SCOPED_NAME("u","up","?5") ",m.original_author,'Former teammate') author "
         "FROM files f JOIN messages m ON m.id=f.message_id JOIN channels c ON c.id=m.channel_id "
         "JOIN channel_members cm ON cm.channel_id=c.id AND cm.user_id=?1 LEFT JOIN users u ON u.id=f.user_id "
         "LEFT JOIN workspace_profiles up ON up.workspace_id=c.workspace_id AND up.user_id=f.user_id "
-        "WHERE c.workspace_id=?2 AND f.id<?3 AND (?4='' OR instr(lower(f.name),lower(?4))>0) AND "
+        "WHERE c.workspace_id=?2 AND f.id<?3 AND (?7=0 OR c.id=?7) AND (?4='' OR instr(lower(f.name),lower(?4))>0) AND "
         "CASE ?6 WHEN 'all' THEN 1 WHEN 'mine' THEN f.user_id=?1 ELSE f.user_id IS NOT ?1 END ORDER BY f.id DESC LIMIT 41",
-        "iiisis",c.actor->id,c.workspace,before?before:9223372036854775807LL,needle,(Id)prefers_display_names(&c),filter);
+        "iiisisi",c.actor->id,c.workspace,before?before:9223372036854775807LL,needle,(Id)prefers_display_names(&c),filter,channel);
     context_close(&c);
     if (!strcmp(query(r,"data"),"1")) return reply(r,files,200);
     Buffer b={0};

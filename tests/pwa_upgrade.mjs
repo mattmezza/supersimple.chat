@@ -220,7 +220,8 @@ try {
     assert.equal('sha256-' + createHash('sha256').update(script).digest('base64'), assets[path]);
     const staleBuild = (build[0] === '0' ? '1' : '0') + build.slice(1);
     assert.equal((await fetch(base + path.replace(build, staleBuild))).status, 404);
-    for (const name of ['background-segmenter.mjs', 'tf.mjs', 'tfjs-backend-wasm-simd.wasm', 'model.json', 'group1-shard1of1.bin']) {
+    for (const name of ['videocalls-v0.3.0.js', 'background-segmenter.mjs', 'background-gpu.mjs', 'tf.mjs',
+        'tfjs-backend-wasm-simd.wasm', 'model.json', 'group1-shard1of1.bin']) {
         const url = `/assets/pwa/${build}/${name}`;
         const bytes = await publicAsset(url, /immutable/);
         assert.equal('sha256-' + createHash('sha256').update(bytes).digest('base64'), assets[url], name);

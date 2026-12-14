@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.LocalContext
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
+import coil3.decode.BitmapFactoryDecoder
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 
@@ -19,16 +20,21 @@ internal fun chatImageLoader(): ImageLoader =
     LocalChatImageLoader.current ?: SingletonImageLoader.get(LocalContext.current)
 
 @Composable
-internal fun ChatPhoto(url: String, modifier: Modifier = Modifier, onError: () -> Unit = {}) {
+internal fun cacheableChatImage(url: String, avatar: Boolean = false, firstFrame: Boolean = false): ImageRequest {
     val context = LocalContext.current
-    val request = remember(context, url) {
-        ImageRequest.Builder(context)
+    return remember(context, url, avatar, firstFrame) {
+        val request = ImageRequest.Builder(context)
             .data(url)
-            // Use the same decoded size in headers, dropdowns, member lists and profiles.
-            .size(224, 224)
             .memoryCachePolicy(CachePolicy.ENABLED)
-            .build()
+        // Use the same decoded size wherever a profile or workspace photo is displayed.
+        if (avatar) request.size(224, 224)
+        if (firstFrame) request.decoderFactory(BitmapFactoryDecoder.Factory()).memoryCacheKeyExtra("first_frame", "true")
+        request.build()
     }
-    AsyncImage(request, null, chatImageLoader(), modifier, contentScale = ContentScale.Crop,
+}
+
+@Composable
+internal fun ChatPhoto(url: String, modifier: Modifier = Modifier, onError: () -> Unit = {}) {
+    AsyncImage(cacheableChatImage(url, avatar = true), null, chatImageLoader(), modifier, contentScale = ContentScale.Crop,
         onError = { onError() })
 }

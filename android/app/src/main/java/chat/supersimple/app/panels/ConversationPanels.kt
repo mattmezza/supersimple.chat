@@ -211,22 +211,25 @@ internal fun ActivityPanel(workspace: Long, api: ChatApi, workspaces: List<ChatW
 }
 
 @Composable
-internal fun ThreadsPanel(workspace: Long, api: ChatApi, open: PanelOpen) {
+internal fun ThreadsPanel(workspace: Long, api: ChatApi, channels: List<Pair<String, String>>, open: PanelOpen) {
     var filter by rememberSaveable { mutableStateOf("") }
+    var chosenChannel by rememberSaveable { mutableStateOf("") }
+    val channel = chosenChannel.takeIf { chosen -> channels.any { it.first == chosen } }.orEmpty()
     var pending by remember { mutableStateOf(0L) }
     var error by remember { mutableStateOf("") }
-    var through by remember(workspace, filter) { mutableStateOf(0L) }
+    var through by remember(workspace, filter, channel) { mutableStateOf(0L) }
     val coroutine = rememberCoroutineScope()
-    val feed = rememberPanelFeed(workspace, filter) { cursor ->
+    val feed = rememberPanelFeed(workspace, filter, channel) { cursor ->
         val data = api.get(panelPath(
             "/w/$workspace/insights/threads",
-            "filter" to filter, "before" to cursor, "through" to if (cursor == 0L) 0 else through,
+            "filter" to filter, "channel" to channel, "before" to cursor, "through" to if (cursor == 0L) 0 else through,
         ))
         if (cursor == 0L) through = data.optLong("through")
         data.panelPage("messages")
     }
     Column(Modifier.fillMaxSize()) {
         PanelFilters(listOf("" to "All threads", "unread" to "Unread", "read" to "Read"), filter) { filter = it }
+        PanelChannelFilter(channels, channel) { chosenChannel = it }
         if (error.isNotBlank()) PanelError(error)
         PanelFeedList(feed, Icons.Outlined.ChatBubbleOutline, "No matching threads", "Follow a thread to keep up with its replies.") { row ->
             val channel = row.optLong("channel_id")

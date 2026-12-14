@@ -1,6 +1,6 @@
 package chat.supersimple.app.chat
 
-import android.app.DatePickerDialog
+import android.content.pm.ShortcutManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.AddToHomeScreen
 import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.CalendarToday
@@ -27,20 +28,28 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MicNone
 import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.getSelectedDate
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -66,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -85,6 +95,7 @@ internal fun ChatConversationScreen(
     val context = LocalContext.current
     val zone = ZoneId.systemDefault()
     val draft = rememberChatDraft(state, scope)
+    val audio = rememberChatAudioPlayback(scope)
     val scroll = rememberLazyListState()
     val coroutine = rememberCoroutineScope()
     val action by rememberUpdatedState(onAction)
@@ -93,12 +104,16 @@ internal fun ChatConversationScreen(
         if (state.presentation.relativeTimestamps) {
             while (true) {
                 value = System.currentTimeMillis()
-                delay(60_000)
+                delay(15_000)
             }
         }
     }
+    val supportsShortcuts = remember(context) {
+        context.getSystemService(ShortcutManager::class.java)?.isRequestPinShortcutSupported == true
+    }
     var callMenu by remember { mutableStateOf(false) }
     var toolsMenu by remember { mutableStateOf(false) }
+    var jumpDate by rememberSaveable(scope) { mutableStateOf<LocalDate?>(null) }
     var highlighted by remember { mutableLongStateOf(0) }
     var positioned by rememberSaveable { mutableLongStateOf(0) }
     val entries = remember(timeline.messages, timeline.parent, timeline.before, timeline.after, timeline.firstUnread, thread) {
@@ -107,17 +122,6 @@ internal fun ChatConversationScreen(
     val newest = timeline.messages.lastOrNull()?.key().orEmpty()
     var lastNewest by rememberSaveable { mutableStateOf("") }
     var followsNewest by remember { mutableStateOf(true) }
-    val dayPicker: (LocalDate) -> Unit = { initial ->
-        DatePickerDialog(
-            context,
-            { _, year, month, day ->
-                val whenSelected = LocalDate.of(year, month + 1, day).atStartOfDay(zone).toEpochSecond()
-                positioned = 0
-                action(ChatAction.JumpToDate(scope, whenSelected))
-            },
-            initial.year, initial.monthValue - 1, initial.dayOfMonth,
-        ).apply { datePicker.maxDate = System.currentTimeMillis() }.show()
-    }
     val reload = { onAction(ChatAction.Page(scope, ChatPageDirection.Refresh)) }
 
     LaunchedEffect(scroll) {
@@ -255,14 +259,31 @@ internal fun ChatConversationScreen(
                                 leadingIcon = { Icon(Icons.Outlined.CalendarToday, null) },
                                 onClick = {
                                     toolsMenu = false
-                                    dayPicker(LocalDate.now())
+                                    jumpDate = LocalDate.now(zone)
                                 },
                             )
+                            val workspace = state.workspace
+                            if (supportsShortcuts && workspace != null && state.messageLinkBase.isNotBlank() &&
+                                conversation != null && conversation.joined && !conversation.archived
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Add to home screen") },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Outlined.AddToHomeScreen, null) },
+                                    onClick = {
+                                        toolsMenu = false
+                                        pinConversationShortcut(context, state.messageLinkBase, workspace, conversation)
+                                    },
+                                )
+                            }
                         }
-                        DropdownMenuItem(text = { Text("Refresh messages") }, onClick = {
-                            toolsMenu = false
-                            reload()
-                        })
+                        DropdownMenuItem(
+                            text = { Text("Refresh messages") },
+                            leadingIcon = { Icon(Icons.Outlined.Refresh, null) },
+                            onClick = {
+                                toolsMenu = false
+                                reload()
+                            },
+                        )
                     }
                 }
             },
@@ -316,7 +337,7 @@ internal fun ChatConversationScreen(
                                 Column(Modifier.fillMaxWidth()) {
                                     ChatMessageRow(
                                         entry.message, conversation, scope, state, highlighted == entry.message.id,
-                                        entry.parent, nowMillis, onAction,
+                                        entry.parent, nowMillis, onAction, audio,
                                         onEdit = { if (!draft.sending) draft.edit(it) },
                                         onQuote = { if (!draft.sending) draft.quote(it) },
                                     )
@@ -337,7 +358,7 @@ internal fun ChatConversationScreen(
                             }
                             is TimelineEntry.Date -> {
                                 val jump: (() -> Unit)? = if (thread) null else ({
-                                    dayPicker(Instant.ofEpochSecond(entry.seconds).atZone(zone).toLocalDate())
+                                    jumpDate = Instant.ofEpochSecond(entry.seconds).atZone(zone).toLocalDate()
                                 })
                                 DateDivider(entry.seconds, jump)
                             }
@@ -432,6 +453,45 @@ internal fun ChatConversationScreen(
             conversation.joined && !conversation.canPost -> ConversationNotice("Posting is restricted in this conversation.")
             conversation.canPost && conversation.joined -> ChatComposer(scope, draft, conversation, state, onAction)
         }
+    }
+    jumpDate?.let { initial ->
+        JumpDatePicker(initial, LocalDate.now(zone), dismiss = { jumpDate = null }) { selected ->
+            jumpDate = null
+            positioned = 0
+            action(ChatAction.JumpToDate(scope, selected.atStartOfDay(zone).toEpochSecond()))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun JumpDatePicker(initial: LocalDate, today: LocalDate, dismiss: () -> Unit, jump: (LocalDate) -> Unit) {
+    val firstYear = DatePickerDefaults.YearRange.first
+    val earliest = LocalDate.of(firstYear, 1, 1)
+    val selectableDates = remember(today) {
+        // Material's date picker represents calendar days at midnight UTC.
+        val lastDay = today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        object : SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= lastDay
+        }
+    }
+    val picker = rememberDatePickerState(
+        initialSelectedDate = initial.coerceIn(earliest, today),
+        yearRange = firstYear..today.year,
+        selectableDates = selectableDates,
+    )
+    val selected = picker.getSelectedDate()
+    DatePickerDialog(
+        onDismissRequest = dismiss,
+        confirmButton = {
+            TextButton(enabled = selected != null, onClick = { selected?.let(jump) }) { Text("Jump") }
+        },
+        dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } },
+    ) {
+        DatePicker(
+            state = picker,
+            title = { Text("Jump to date", Modifier.padding(start = 24.dp, end = 12.dp, top = 16.dp)) },
+        )
     }
 }
 

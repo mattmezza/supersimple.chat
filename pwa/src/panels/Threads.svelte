@@ -3,7 +3,7 @@
   import Icon from "./Icon.svelte";
   import { conversation, date, modified } from "./presentation.js";
 
-  let { data, filters, key, load, jump, mark, toast } = $props();
+  let { data, filters, channels, key, load, jump, mark, toast } = $props();
   let marking = $state(0);
 
   function open(event, row) {
@@ -25,11 +25,18 @@
 <section class="wide-page threads-page">
   <header class="page-head"><h1 tabindex="-1">Threads</h1></header>
   <div class="directory-card">
-    <div class="feature-filter" role="group" aria-label="Thread read status">
-      {#each [["", "All threads"], ["unread", "Unread"], ["read", "Read"]] as [filter, label] (filter)}
-        <button type="button" class="secondary" aria-pressed={filters.filter === filter}
-          onclick={() => load({ filter })}>{label}</button>
-      {/each}
+    <div class="thread-filters">
+      <div class="feature-filter" role="group" aria-label="Thread read status">
+        {#each [["", "All threads"], ["unread", "Unread"], ["read", "Read"]] as [filter, label] (filter)}
+          <button type="button" class="secondary" aria-pressed={filters.filter === filter}
+            onclick={() => load({ filter, channel: filters.channel || 0 })}>{label}</button>
+        {/each}
+      </div>
+      <select id="threads-channel-filter" aria-label="Filter threads by channel" value={filters.channel || 0}
+        onchange={(event) => load({ filter: filters.filter, channel: Number(event.currentTarget.value) }, { focus: event.currentTarget.id })}>
+        <option value={0}>All conversations</option>
+        {#each channels as room (room.id)}<option value={room.id}>#{room.name}</option>{/each}
+      </select>
     </div>
     <div id="result-feed" class="feature-list">
       {#each data.messages as row (row.id)}
@@ -52,11 +59,17 @@
     {#if data.previous || data.next || ((filters.before || filters.after) && !data.messages.length)}
       <nav class="directory-pagination" aria-label="Threads pages">
         {#if data.previous}<button type="button" class="secondary"
-          onclick={() => load({ filter: filters.filter, after: data.previous, through: data.through })}>Previous page</button>{/if}
+          onclick={() => load({ filter: filters.filter, channel: filters.channel || 0, after: data.previous, through: data.through })}>Previous page</button>{/if}
         {#if data.next}<button type="button" class="secondary"
-          onclick={() => load({ filter: filters.filter, before: data.next, through: data.through })}>Next page</button>{/if}
-        {#if !data.messages.length}<button type="button" class="secondary" onclick={() => load({ filter: filters.filter })}>First page</button>{/if}
+          onclick={() => load({ filter: filters.filter, channel: filters.channel || 0, before: data.next, through: data.through })}>Next page</button>{/if}
+        {#if !data.messages.length}<button type="button" class="secondary" onclick={() => load({ filter: filters.filter, channel: filters.channel || 0 })}>First page</button>{/if}
       </nav>
     {/if}
   </div>
 </section>
+
+<style>
+  .thread-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 16px; }
+  .thread-filters .feature-filter { margin: 0; }
+  .thread-filters select { width: auto; max-width: 100%; }
+</style>

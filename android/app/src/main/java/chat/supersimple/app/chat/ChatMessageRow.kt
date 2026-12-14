@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -71,6 +72,7 @@ internal fun ChatMessageRow(
     threadParent: Boolean,
     nowMillis: Long,
     onAction: (ChatAction) -> Unit,
+    audio: ChatAudioPlayback,
     onEdit: (ChatMessage) -> Unit,
     onQuote: (ChatMessage) -> Unit,
 ) {
@@ -140,14 +142,14 @@ internal fun ChatMessageRow(
                 else -> Icons.Outlined.Info
             }
             Box(
-                Modifier.size(36.dp).background(colors.surfaceContainerHigh, RoundedCornerShape(9.dp)),
+                Modifier.size(avatarSize).background(colors.surfaceContainerHigh, RoundedCornerShape(9.dp)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(icon, null, Modifier.size(20.dp), colors.onSurfaceVariant)
+                Icon(icon, null, Modifier.size(if (compact) 17.dp else 20.dp), colors.onSurfaceVariant)
             }
         } else if (showAvatar) {
             Box(
-                Modifier.size(avatarSize).clip(RoundedCornerShape(9.dp))
+                Modifier.size(avatarSize)
                     .clickable(
                         enabled = canOpenProfile,
                         role = Role.Button,
@@ -177,11 +179,20 @@ internal fun ChatMessageRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (message.created > 0) {
+                if (pending && message.failure.isBlank()) {
+                    MessageMeta(
+                        if (state.online) "Sending…" else "Waiting for connection",
+                        Modifier.align(Alignment.CenterVertically),
+                    )
+                } else if (message.created > 0) {
                     val timestamp = remember(message.created, nowMillis, presentation.clock) {
-                        if (nowMillis == 0L) chatTime(message.created, presentation.clock)
-                        else DateUtils.getRelativeTimeSpanString(message.created * 1000, nowMillis,
-                            DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()
+                        val createdMillis = message.created * 1000
+                        when {
+                            nowMillis == 0L -> chatTime(message.created, presentation.clock)
+                            kotlin.math.abs(nowMillis - createdMillis) < DateUtils.MINUTE_IN_MILLIS -> "Now"
+                            else -> DateUtils.getRelativeTimeSpanString(createdMillis, nowMillis,
+                                DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()
+                        }
                     }
                     MessageMeta(timestamp, Modifier.align(Alignment.CenterVertically))
                 }
@@ -227,25 +238,31 @@ internal fun ChatMessageRow(
                             Text(quote.body, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                         }
                     }
-                    if (message.gif != null) ChatGifCard(message.gif, presentation.imagePreviews)
+                    if (message.gif != null) ChatGifCard(message.gif, presentation.imagePreviews, presentation.gifAutoplay)
                     else ChatMessageBody(message, presentation.messageSize) { onAction(ChatAction.OpenProfile(it)) }
                 }
             }
             if (!message.deleted) {
                 if (presentation.linkPreviews) message.links.forEach { ChatLinkCard(it) }
                 message.attachments.forEach { attachment ->
-                    ChatAttachmentCard(
-                        attachment,
-                        showImagePreview = presentation.imagePreviews,
-                        onPreview = {
-                            when {
-                                attachment.mimeType.startsWith("image/") -> imagePreview = attachment
-                                attachment.mimeType.startsWith("audio/") || attachment.mimeType.startsWith("video/") -> mediaPreview = attachment
-                                else -> onAction(ChatAction.Download(attachment))
-                            }
-                        },
-                        onDownload = { onAction(ChatAction.Download(attachment, open = false)) },
-                    )
+                    val download = { onAction(ChatAction.Download(attachment, open = false)) }
+                    if (attachment.mimeType.startsWith("audio/")) {
+                        ChatAudioMessage(attachment, audio, download)
+                    } else {
+                        ChatAttachmentCard(
+                            attachment,
+                            showImagePreview = presentation.imagePreviews,
+                            gifAutoplay = presentation.gifAutoplay,
+                            onPreview = {
+                                when {
+                                    attachment.mimeType.startsWith("image/") -> imagePreview = attachment
+                                    attachment.mimeType.startsWith("video/") -> mediaPreview = attachment
+                                    else -> onAction(ChatAction.Download(attachment))
+                                }
+                            },
+                            onDownload = download,
+                        )
+                    }
                 }
             }
             if (!message.deleted && message.reactions.isNotEmpty()) {
@@ -281,17 +298,15 @@ internal fun ChatMessageRow(
                     }
                 }
             }
-            if (pending) {
-                if (message.failure.isBlank()) MessageMeta(if (state.online) "Sending…" else "Waiting for connection")
-                else {
-                    Text(message.failure, style = MaterialTheme.typography.labelMedium, color = colors.error)
-                    Row {
-                        TextButton(onClick = { onAction(ChatAction.RetrySend(scope, message.pendingKey)) }) { Text("Retry") }
-                        TextButton(onClick = { onAction(ChatAction.DiscardSend(scope, message.pendingKey)) }) { Text("Discard") }
-                    }
+            if (pending && message.failure.isNotBlank()) {
+                Text(message.failure, style = MaterialTheme.typography.labelMedium, color = colors.error)
+                Row {
+                    TextButton(onClick = { onAction(ChatAction.RetrySend(scope, message.pendingKey)) }) { Text("Retry") }
+                    TextButton(onClick = { onAction(ChatAction.DiscardSend(scope, message.pendingKey)) }) { Text("Discard") }
                 }
             }
         }
+        if (pending) Spacer(Modifier.size(48.dp))
         if (hasActions) {
             Box {
                 ChatIconButton(Icons.Outlined.MoreHoriz, "Message actions", { menu = true })
@@ -398,7 +413,9 @@ internal fun ChatMessageRow(
         )
     }
     imagePreview?.let { attachment ->
-        ChatImagePreview(attachment, { imagePreview = null }) { onAction(ChatAction.Download(attachment, open = false)) }
+        ChatImagePreview(attachment, presentation.gifAutoplay, { imagePreview = null }) {
+            onAction(ChatAction.Download(attachment, open = false))
+        }
     }
     mediaPreview?.let { attachment ->
         ChatPlayablePreview(attachment, { mediaPreview = null }) { onAction(ChatAction.Download(attachment, open = false)) }
@@ -435,15 +452,10 @@ private fun messageLink(state: ChatUiState, conversation: ChatConversation, mess
     val origin = state.messageLinkBase.trimEnd('/')
     if (!webLink(origin)) return ""
     val thread = message.threadId.takeIf { it > 0 }?.let { "&t=$it" }.orEmpty()
-    val screen = if (conversation.kind == ChatKind.Direct) "dm" else "channel"
-    return if (WorkspaceKey.matches(workspace.urlKey)) {
-        "$origin/app/${workspace.urlKey}/$screen/${conversation.id}?m=${message.id}$thread"
-    } else {
-        "$origin/?w=${workspace.id}&c=${conversation.id}&m=${message.id}$thread"
-    }
+    val link = conversationLink(origin, workspace, conversation)
+    val separator = if ('?' in link) '&' else '?'
+    return "$link${separator}m=${message.id}$thread"
 }
-
-private val WorkspaceKey = Regex("[a-f0-9]{10}")
 
 private fun copyToClipboard(context: Context, label: String, value: String) {
     context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, value))

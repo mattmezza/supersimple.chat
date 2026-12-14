@@ -1,14 +1,20 @@
 <script>
   import EmptyState from "./EmptyState.svelte";
-  import { untrack } from "svelte";
   import Icon from "./Icon.svelte";
   import { conversation, date, modified, size } from "./presentation.js";
-  let { rows, filters, key, load, jump } = $props();
-  let filter = $state(untrack(() => filters.filter || ""));
-  let q = $state(untrack(() => filters.q || ""));
+  let { rows, filters, channels, key, load, jump } = $props();
+
+  function apply(form, focus) {
+    const fields = new FormData(form);
+    void load({ q: fields.get("q").trim(), filter: fields.get("filter"), channel: Number(fields.get("channel")) }, { focus });
+  }
   function search(event) {
     event.preventDefault();
-    void load({ q: q.trim(), filter });
+    apply(event.currentTarget);
+  }
+  function change(event) {
+    const select = event.currentTarget;
+    apply(select.form, select.id);
   }
 </script>
 
@@ -17,10 +23,15 @@
   <div class="directory-card">
     <form class="files-filters" onsubmit={search}>
       <label class="dialog-search"><Icon name="search"/><input type="search" aria-label="Search file names" name="q"
-        maxlength="160" placeholder="Search file names" bind:value={q}/></label>
-      <select name="filter" aria-label="Who shared the file" bind:value={filter} onchange={(event) => event.currentTarget.form.requestSubmit()}>
+        maxlength="160" placeholder="Search file names" value={filters.q || ""}/></label>
+      <select id="files-shared-filter" name="filter" aria-label="Who shared the file" value={filters.filter || ""} onchange={change}>
         <option value="">Shared with me</option><option value="mine">Shared by me</option><option value="all">All files</option>
-      </select><button class="primary">Search</button>
+      </select>
+      <select id="files-channel-filter" name="channel" aria-label="Filter files by channel" value={filters.channel || 0} onchange={change}>
+        <option value={0}>All conversations</option>
+        {#each channels as room (room.id)}<option value={room.id}>#{room.name}</option>{/each}
+      </select>
+      <button class="primary">Search</button>
     </form>
     <div class="feature-list">
       {#each rows.slice(0, 40) as file (file.id)}

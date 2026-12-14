@@ -20,7 +20,7 @@ static bool web_parts(CURLU *parts)
 bool public_url(const char *url)
 {
     if (strlen(url)>2048 || strpbrk(url,"\\<>\r\n\t") ||
-        (strncmp(url,"https://",8) && strncmp(url,"http://",7))) return false;
+        (strncasecmp(url,"https://",8) && strncasecmp(url,"http://",7))) return false;
     CURLU *parts=curl_url();
     bool valid=parts && curl_url_set(parts,CURLUPART_URL,url,CURLU_DISALLOW_USER)==CURLUE_OK && web_parts(parts);
     curl_url_cleanup(parts);

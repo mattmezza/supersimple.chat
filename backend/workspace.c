@@ -125,6 +125,19 @@ static bool open_dm(Context *c, const Id *users, size_t count, bool create, Id *
     Id participants[9] = {c->actor->id};
     if (!count || count > 8)
         return false;
+    if (count == 1 && users[0] == c->actor->id) {
+        char key[32];
+        snprintf(key,sizeof(key),"self-%lld",c->actor->id);
+        *id=number(c->db,"SELECT id FROM channels WHERE workspace_id=? AND kind='dm' AND name=?","is",c->workspace,key);
+        if (!create) return true;
+        if (!*id) {
+            if (!run_sql(c->db,"INSERT INTO channels(workspace_id,name,kind,created_by) VALUES(?,?,'dm',?)",
+                         "isi",c->workspace,key,c->actor->id)) return false;
+            *id=sqlite3_last_insert_rowid(c->db);
+        }
+        return run_sql(c->db,"INSERT OR IGNORE INTO channel_members(channel_id,user_id) VALUES(?,?)",
+                       "ii",*id,c->actor->id);
+    }
     bool restricted = is_guest(c);
     for (size_t i = 0; i < count; ++i) {
         Id user = users[i];
@@ -264,11 +277,16 @@ void remove_inactive_members(const app_state *app)
 bare_response *workspace_action(bare_request *r)
 {
     const char *action = param(r, "action");
+    bool create_channel=!strcmp(action,"channel");
     workspace_action_input p;
     bare_validation errors;
-    if (workspace_action_input_bind_checked(r, &p, &errors) != BARE_OK)
-        return problem(r, 422, !strcmp(action, "channel") && name_rejected(&errors) ? channel_name_error
-                               : "Check the fields. The name or entry may already exist.");
+    if (workspace_action_input_bind_checked(r, &p, &errors) != BARE_OK) {
+        if (!create_channel) return problem(r,422,"Check the fields. The name or entry may already exist.");
+        if (name_rejected(&errors)) return problem(r,422,channel_name_error);
+        const char *field=errors.count ? errors.issues[0].field : NULL;
+        return problem(r,422,field && !strcmp(field,"topic") ? "Shorten the channel description and try again." :
+                       "Check the channel details.");
+    }
     Context c;
     if (!context_open(&c, r, true))
         return problem(r, 403, "Workspace access is required.");
@@ -282,12 +300,19 @@ bare_response *workspace_action(bare_request *r)
     Id ws = c.workspace, actor = c.actor->id, id = p.id, user = p.user,
        channel = p.channel;
     bool success = false, denied = false;
-    if (!strcmp(action, "channel")) {
+    if (create_channel) {
         const char *kind = p.private ? "private" : "public";
         denied = is_guest(&c);
-        if (!denied && slug_ok(name) && strlen(topic) <= 300 &&
-            run_sql(c.db, "INSERT INTO channels(workspace_id,name,topic,kind,created_by) VALUES(?,?,?,?,?)",
-                    "isssi", ws, name, topic, kind, actor)) {
+        const char *error=denied ? NULL : !slug_ok(name) ? channel_name_error :
+            number(c.db,"SELECT 1 FROM channels WHERE workspace_id=? AND kind=? AND name=?","iss",ws,kind,name) ?
+            "A channel with that name already exists in this workspace." : NULL;
+        if (error) {
+            json_object_put(out);
+            context_close(&c);
+            return problem(r,422,error);
+        }
+        if (!denied && run_sql(c.db, "INSERT INTO channels(workspace_id,name,topic,kind,created_by) VALUES(?,?,?,?,?)",
+                               "isssi", ws, name, topic, kind, actor)) {
             id = sqlite3_last_insert_rowid(c.db);
             success = run_sql(c.db, "INSERT INTO channel_members(channel_id,user_id,manager) VALUES(?,?,1)",
                               "ii", id, actor);
@@ -540,12 +565,12 @@ bare_response *workspace_action(bare_request *r)
     context_close(&c);
     if (success && !strcmp(action, "retention"))
         retention(bare_request_app_context(r), ws);
-    bool invalid_name = !strcmp(action,"channel") && !slug_ok(name);
     if (!success) {
         json_object_put(out);
         return problem(r, denied ? 403 : 422,
                        denied ? "Your role does not allow this action."
-                       : invalid_name ? channel_name_error : "Check the fields. The name or entry may already exist.");
+                       : create_channel ? "Could not create the channel. Try again."
+                       : "Check the fields. The name or entry may already exist.");
     }
     add_int(out, "id", id);
     return reply(r, out, 200);
@@ -814,8 +839,15 @@ bare_response *insights(bare_request *r)
     if (!strcmp(view, "search")) {
         add(out, "messages", search_messages(&c, query(r, "q"), integer(query(r, "before"))));
     } else if (!strcmp(view, "threads")) {
+        const char *channel_text=query(r,"channel");
+        Id channel=integer(channel_text);
+        if (*channel_text && strcmp(channel_text,"0") && !joined_channel_filter(&c,channel)) {
+            json_object_put(out);
+            context_close(&c);
+            return problem(r,404,"Channel unavailable.");
+        }
         workspace_threads(&c,out,integer(query(r,"before")),integer(query(r,"after")),
-            integer(query(r,"through")),query(r,"filter"));
+            integer(query(r,"through")),query(r,"filter"),channel);
     } else if (!strcmp(view, "saved")) {
         Id before = integer(query(r, "before"));
         bool display=prefers_display_names(&c);

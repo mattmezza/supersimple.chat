@@ -293,6 +293,7 @@
             </div>
             {@render check("previews","Show image previews in conversations",true)}
             {@render check("link_previews","Automatically preview links in conversations",true)}
+            {@render check("gif_autoplay","Autoplay GIFs",true)}
             <fieldset class="reaction-preferences"><legend>Quick reactions</legend>
               {@render check("quick_reactions","Show three favorite emoji on message actions",true)}
               <div class="reaction-preference-options">
@@ -310,6 +311,7 @@
             {@render choices("clock","Time format",account.clock,[["locale","Browser default"],["12","12-hour"],["24","24-hour"]])}
           {:else if tab === "calls"}
             {@render check("incoming_calls","Allow incoming calls from direct messages and group chats",true)}
+            {@render check("mirror_local_video","Mirror my camera preview",true)}
             <div class="sound-preference">
               <label>Incoming call sound<select name="call_sound" bind:value={callSound}>
                 {#each callSounds as [id, label]}<option value={id}>{label}</option>{/each}

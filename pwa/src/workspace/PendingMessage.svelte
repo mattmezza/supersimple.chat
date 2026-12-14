@@ -1,6 +1,7 @@
 <script>
   import { previewMessageMarkup } from "/assets/chat/markup.js";
   import { icons } from "../panels/empty-state-icons.js";
+  import { isEmojiOnly } from "../timeline/emoji-only.js";
   import Avatar from "./Avatar.svelte";
   import { displayName } from "./presentation.js";
 
@@ -27,7 +28,7 @@
       {#if !$delivery.actions}<small class="pending-status">{labels[$delivery.state]}</small>{/if}
     </div>
     {#if job.preview}<blockquote data-pending-quote><b>{job.quoteAuthor || ""}</b><span>{job.preview}</span></blockquote>{/if}
-    <div class="message-body" data-pending-body use:previewMessageMarkup={job.message.body}></div>
+    <div class="message-body" class:emoji-only={isEmojiOnly(job.message.body)} data-pending-body use:previewMessageMarkup={job.message.body}></div>
     {#if $delivery.actions}
       <div class="pending-recovery">
         <div class="pending-recovery-line">

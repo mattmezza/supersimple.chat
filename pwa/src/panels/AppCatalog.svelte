@@ -1,15 +1,16 @@
 <script>
   import ChannelApps from "./ChannelApps.svelte";
-  import DataBox from "./DataBox.svelte";
   import Icon from "./Icon.svelte";
 
   let { data: initial, route, api, confirmAction, showWebhook, toast, showApps, showChannel, gifConfig,
     selectedApp = "", appLink, showWorkspaceSettings, workspaceSettingsLink,
     channel = 0, channels = [], embedded = false } = $props();
-  let saved = $state(), busy = $state(false), gifSetupOpen = $state(false), destination = $state(0), gifError = $state("");
+  let saved = $state(), busy = $state(false), gifSetupOpen = $state(false), gifAccessOpen = $state(false),
+    destination = $state(0), gifError = $state("");
   let gifAccess = $state();
   let data = $derived(saved || initial);
   let appNames = $derived(Object.fromEntries(data.apps.map(app => [app.key, app.name])));
+  let apps = $derived([...data.apps.filter(app => app.key !== "gifs"), ...data.apps.filter(app => app.key === "gifs")]);
 
   async function change(action, fields = {}) {
     if (busy) return false;
@@ -29,7 +30,10 @@
   function uninstall(app) {
     confirmAction(`Uninstall ${app.name}?`, "This removes access across the workspace and stops any activity from the app.",
       "Uninstall app", async () => {
-        if (await change("uninstall", { app: app.key }) && app.key === "gifs") gifAccess = undefined;
+        if (await change("uninstall", { app: app.key }) && app.key === "gifs") {
+          gifAccessOpen = false;
+          gifAccess = undefined;
+        }
       });
   }
 
@@ -57,6 +61,7 @@
         ? { ...app, available: true, enabled: app.granted || app.workspace_enabled } : app);
       saved = { ...data, apps };
       gifSetupOpen = false;
+      gifAccessOpen = true;
       toast("Klipy API key saved.");
     } catch (error) {
       gifError = error.message;
@@ -73,71 +78,39 @@
   }
 </script>
 
+{#snippet openChannelApps()}
+  <form class="app-channel-switch" onsubmit={(event) => {
+    event.preventDefault();
+    if (destination) void showApps(destination);
+  }}>
+    <label for="app-channel">Channel apps</label>
+    <div>
+      <select id="app-channel" bind:value={destination}>
+        <option value={0}>Choose a channel</option>
+        {#each channels as room (room.id)}<option value={room.id}>#{room.name}</option>{/each}
+      </select>
+      <button type="submit" class="secondary" disabled={!destination}><span>Open channel apps</span><Icon name="arrow-right"/></button>
+    </div>
+  </form>
+{/snippet}
+
 {#if channel}
   <ChannelApps {data} {route} {api} {channel} {selectedApp} {busy} {change} {confirmAction}
     {showChannel} {showApps} {appLink} {showWorkspaceSettings} {workspaceSettingsLink} />
 {:else}
-  {#if !embedded}
-    <div class="page-head"><h1 tabindex="-1">Apps</h1></div>
-  {/if}
-
-  {#if data.admin}
-    <DataBox title="App installation policy">
-      <form class="form-stack app-policy" onsubmit={(event) => {
-        event.preventDefault();
-        void change("policy", { policy: new FormData(event.currentTarget).get("policy") });
-      }}>
-        <label>Who can install apps<select name="policy" value={data.policy}>
-          <option value="approval">Admins approve app requests</option>
-          <option value="members">Members can install apps</option>
-        </select></label>
-        <button type="submit" class="primary" disabled={busy}>Save policy</button>
-      </form>
-    </DataBox>
-    {#if data.requests?.length}
-      <DataBox title="App requests">
-        <ul class="request-list">
-          {#each data.requests as request (request.id)}
-            <li>
-              <div><strong>{appNames[request.app_key]}</strong><span>{request.requester} · {request.channel ? `#${request.channel}` : "Workspace"}</span></div>
-              <div class="app-actions">
-                <button type="button" class="secondary" disabled={busy} onclick={() => change("deny", { id: request.id })}>Decline</button>
-                <button type="button" class="primary" disabled={busy} onclick={() => change("approve", { id: request.id })}>Approve</button>
-              </div>
-            </li>
-          {/each}
-        </ul>
-      </DataBox>
-    {/if}
-  {/if}
-
-  {#if channels.length}
-    <form class="app-channel-switch" onsubmit={(event) => {
-      event.preventDefault();
-      if (destination) void showApps(destination);
-    }}>
-      <select aria-label="Channel apps" bind:value={destination}>
-        <option value={0}>Choose a channel</option>
-        {#each channels as room (room.id)}<option value={room.id}>#{room.name}</option>{/each}
-      </select>
-      <button type="submit" class="secondary" disabled={!destination}>Open channel apps</button>
-    </form>
-  {/if}
-
-  {#if embedded}<h2 class="app-heading">App catalog</h2>{/if}
+  <div class="apps-page" class:embedded>
+  <header class="app-catalog-heading">
+    {#if embedded}<h2>App catalog</h2>
+    {:else}<h1 tabindex="-1">Apps</h1>{/if}
+    {#if channels.length}{@render openChannelApps()}{/if}
+  </header>
   <section class="app-grid" aria-label="App catalog">
-    {#each data.apps as app (app.key)}
+    {#each apps as app (app.key)}
       {@const gifs = app.key === "gifs"}
       {@const currentAccess = app.workspace_enabled ? "all" : app.installed ? "channels" : ""}
       <article class="app-card" data-app={app.key}>
         <div class="app-card-header">
           <span class="app-icon"><Icon name={app.icon}/></span>
-          <div>
-            <svelte:element this={embedded ? "h3" : "h2"} class="app-name">{app.name}</svelte:element>
-            <p>{app.description}</p>
-          </div>
-        </div>
-        <div class="app-footer">
           <div class="app-status">
             {#if !app.available}
               {#if app.installed}<span>Installed</span>{/if}
@@ -150,12 +123,25 @@
             {:else if app.request_status === "denied"}<span>Request declined</span>
             {:else if app.request_status === "approved"}<span>Request approved</span>{/if}
           </div>
+        </div>
+        <div>
+          <svelte:element this={embedded ? "h3" : "h2"} class="app-name">{app.name}</svelte:element>
+          <p class="app-description">{app.description}</p>
+        </div>
+        {#if gifs && app.enabled && app.available}
+          <p class="app-usage-hint">Use <code>/gif</code> or choose GIFs in the composer.</p>
+        {/if}
+        <div class="app-footer">
           <div class="app-actions">
             {#if gifs && data.admin}
               <button type="button" class={app.available ? "secondary" : "primary"} disabled={busy}
                 aria-expanded={gifSetupOpen} onclick={toggleGifSetup}>
                 {gifSetupOpen ? "Hide API key settings" : app.available ? "Manage API key" : "Set up"}
               </button>
+              {#if !embedded && app.available}
+                <button type="button" class="secondary" disabled={busy} aria-expanded={gifAccessOpen}
+                  onclick={() => gifAccessOpen = !gifAccessOpen}>Manage access</button>
+              {/if}
             {/if}
             {#if app.key !== "reminders" && app.installed && data.admin}
               <button type="button" class="secondary" disabled={busy} onclick={() => uninstall(app)}>Uninstall</button>
@@ -181,7 +167,7 @@
             <button type="submit" class="primary" disabled={busy}>Save key</button>
           </form>
         {/if}
-        {#if gifs && app.available && data.admin}
+        {#if gifs && app.available && data.admin && (embedded || gifAccessOpen)}
           <form class="form-stack app-usage gif-access" onsubmit={(event) => saveGifAccess(event, app)}>
             <label>GIF access
               <select value={gifAccess ?? currentAccess} onchange={(event) => { gifAccess = event.currentTarget.value; }}
@@ -195,38 +181,119 @@
             <button type="submit" class="primary" disabled={busy || !gifAccess || gifAccess === currentAccess}>Save access</button>
           </form>
         {/if}
-        {#if gifs && app.enabled && app.available}
-          <p class="app-usage">Enter <code>/gif</code> followed by what you want to find, or choose GIFs in the composer.</p>
-        {/if}
       </article>
     {/each}
   </section>
+
+  {#if data.admin}
+    <div class="app-admin">
+      {#if data.requests?.length}
+        <section class="app-admin-section" aria-labelledby="app-requests-heading">
+          <h2 id="app-requests-heading">App requests</h2>
+          <ul class="request-list">
+            {#each data.requests as request (request.id)}
+              <li>
+                <div><strong>{appNames[request.app_key]}</strong><span>{request.requester} · {request.channel ? `#${request.channel}` : "Workspace"}</span></div>
+                <div class="app-actions">
+                  <button type="button" class="secondary" disabled={busy} onclick={() => change("deny", { id: request.id })}>Decline</button>
+                  <button type="button" class="primary" disabled={busy} onclick={() => change("approve", { id: request.id })}>Approve</button>
+                </div>
+              </li>
+            {/each}
+          </ul>
+        </section>
+      {/if}
+      <section class="app-admin-section" aria-labelledby="app-policy-heading">
+        <h2 id="app-policy-heading">App installation policy</h2>
+        <form class="app-policy" onsubmit={(event) => {
+          event.preventDefault();
+          void change("policy", { policy: new FormData(event.currentTarget).get("policy") });
+        }}>
+          <label for="app-policy">Who can install apps</label>
+          <select id="app-policy" name="policy" value={data.policy}>
+            <option value="approval">Admins approve app requests</option>
+            <option value="members">Members can install apps</option>
+          </select>
+          <button type="submit" class="primary" disabled={busy}>Save policy</button>
+        </form>
+      </section>
+    </div>
+  {/if}
+  </div>
 {/if}
 
 <style>
-  .app-channel-switch, .app-footer, .app-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-  .app-footer { justify-content: space-between; }
-  .app-name, p { margin: 0; }
-  .app-name { font-size: 16px; }
-  .app-channel-switch { margin-block: 16px; }
-  .app-policy { max-width: 420px; }
-  .app-policy button, .gif-setup button, .gif-access button { justify-self: start; }
+  .apps-page { width: min(100%, 70rem); margin-inline: auto; container-type: inline-size; }
+  .apps-page.embedded { margin-inline: 0; }
+  .app-catalog-heading {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1.25rem 2rem;
+    margin-bottom: 1.25rem; padding: clamp(1rem, 4cqi, 2.75rem);
+    background: linear-gradient(116deg, var(--brand-soft), var(--soft) 82%);
+    border: 1px solid var(--brand-line); border-radius: var(--panel-radius, 14px);
+  }
+  .embedded .app-catalog-heading { padding: 0; border: 0; background: none; }
+  .app-catalog-heading h1 { margin: 0; font-size: clamp(2rem, 6cqi, 3.15rem); line-height: 1; }
+  .app-catalog-heading h2, .app-admin h2, p { margin: 0; }
+  .app-channel-switch { display: grid; gap: .375rem; min-width: 0; }
+  .app-channel-switch label, .app-policy label { font-size: .8125rem; font-weight: 650; }
+  .app-channel-switch > div, .app-policy { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+  .app-channel-switch select { width: clamp(9rem, 25cqi, 15rem); }
+  .app-channel-switch button { display: inline-flex; align-items: center; gap: .45rem; }
+  .app-channel-switch button :global(.icon) { font-size: .875rem; }
+  .app-grid {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start;
+    gap: 1rem; margin-block-end: 1.5rem;
+  }
+  .app-card {
+    --app-tint: var(--brand);
+    display: flex; flex-direction: column; gap: .875rem; min-width: 0; min-height: 14rem;
+    padding: clamp(1rem, 3cqi, 1.5rem); background: var(--canvas);
+    border: 1px solid var(--line); border-radius: var(--panel-radius, 14px);
+  }
+  .app-card[data-app="rss"] { --app-tint: #df7d38; }
+  .app-card[data-app="reminders"] { --app-tint: #338a77; }
+  .app-card[data-app="webhooks"] { --app-tint: #4778d2; }
+  .app-card[data-app="gifs"] { --app-tint: #a056cc; }
+  .app-card-header { display: flex; justify-content: space-between; align-items: start; gap: .75rem; }
+  .app-name { margin: 0 0 .3rem; font: 750 1.2rem var(--display-font); }
+  .app-description { color: var(--muted); line-height: 1.4; }
+  .app-icon {
+    display: grid; flex: none; place-items: center; width: 3rem; height: 3rem;
+    border: 1px solid color-mix(in srgb, var(--app-tint) 28%, var(--line));
+    border-radius: var(--control-radius, 10px); background: color-mix(in srgb, var(--app-tint) 15%, var(--canvas));
+    color: color-mix(in srgb, var(--app-tint) 65%, var(--text)); font-size: 1.3rem;
+  }
+  .app-status { display: grid; justify-items: end; gap: .35rem; color: var(--muted); font-size: .75rem; }
+  .app-status:empty, .app-footer:has(.app-actions:empty) { display: none; }
+  .app-status span {
+    display: inline-flex; align-items: center; gap: .3rem; padding: .3rem .5rem; border-radius: var(--control-radius, 5px);
+    background: var(--soft); line-height: 1.25;
+  }
+  .app-status :global(.icon) { color: var(--brand-ink); }
+  .app-footer { margin-top: auto; }
+  .app-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
+  .app-actions button { padding-inline: .65rem; font-size: .875rem; }
+  .app-usage { padding-top: .875rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+  .app-usage-hint { color: var(--muted); font-size: .8125rem; }
+  .gif-setup button, .gif-access button { justify-self: start; }
   .gif-access p { color: var(--muted); font-size: 13px; }
   .gif-setup :is(h3, h4) { margin: 0; }
   .gif-setup a { color: var(--brand); text-decoration: underline; }
+  .app-admin { display: grid; gap: .75rem; }
+  .app-admin-section { padding: 1rem; border: 1px solid var(--line); border-radius: var(--panel-radius, 12px); background: var(--soft); }
+  .app-admin h2 { margin-bottom: .5rem; }
+  .app-policy label { flex-basis: 100%; }
+  .app-policy select { width: min(100%, 21rem); }
   .request-list { list-style: none; margin: 0; padding: 0; }
-  .request-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; }
+  .request-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; padding-block: .5rem; }
+  .request-list li + li { border-top: 1px solid var(--line); }
   .request-list li span { color: var(--muted); display: block; font-size: 13px; }
-  .app-heading { margin: 20px 0 10px; }
-  .app-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 315px),1fr)); gap: 12px; margin-block-end: 18px; }
-  .app-card { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 15px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--canvas); }
-  .app-card-header { display: flex; align-items: start; gap: 12px; }
-  .app-card-header p { color: var(--muted); margin-top: 4px; }
-  .app-icon { display: inline-grid; flex: none; place-items: center; width: 36px; height: 36px; border: 1px solid var(--line); border-radius: 10px; }
-  .app-footer { margin-top: auto; }
-  .app-status { display: grid; gap: 2px; color: var(--muted); font-size: 13px; }
-  .app-status:empty { display: none; }
-  .app-status span { display: inline-flex; gap: 5px; align-items: center; }
-  .app-usage { padding-top: 10px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
-  @media (max-width: 500px) { .app-actions button, .app-channel-switch button { min-height: 40px; } }
+  @container (max-width: 38rem) {
+    .app-grid { grid-template-columns: minmax(0, 1fr); }
+    .app-card { min-height: 0; }
+    .app-channel-switch, .app-channel-switch select { width: 100%; }
+    .app-channel-switch > div { display: grid; grid-template-columns: minmax(0, 1fr); }
+    .app-channel-switch button { justify-self: start; }
+  }
+  @media (pointer: coarse) { .app-actions button, .app-channel-switch button { min-height: 44px; } }
 </style>
