@@ -198,6 +198,8 @@ static const bare_route routes[] = {
     SESSION_API("/w/{workspace}/bots", bot_action_input, bot_action_output, bot_manage),
     ROUTE(BARE_GET, "/w/{workspace}/apps", BARE_SESSION, official_apps),
     SESSION_API("/w/{workspace}/apps", official_app_action_input, official_apps_output, official_apps),
+    ROUTE(BARE_GET, "/w/{workspace}/apps/gifs/config", BARE_SESSION, klipy_config),
+    ROUTE(BARE_POST, "/w/{workspace}/apps/gifs/config", BARE_SESSION, klipy_config),
     ROUTE(BARE_GET, "/api/{method}", BARE_PUBLIC, slack_api),
     MACHINE(BARE_POST, "/api/{method}", slack_api),
     MACHINE(BARE_POST, "/hooks/slack/{token}", slack_hook),

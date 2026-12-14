@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
@@ -52,11 +54,11 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import chat.supersimple.app.ChatApplication
 import chat.supersimple.app.data.gifChoices
 import coil3.SingletonImageLoader
@@ -64,6 +66,11 @@ import coil3.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import java.util.UUID
+
+private const val GifColumns = 3
+private const val GifRows = 3
+private const val GifBatchSize = GifColumns * GifRows
+private const val GifTileRatio = 4f / 3
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -188,12 +195,15 @@ internal fun ChatGifPicker(
     val api = app.api.value
     val path = "/w/$workspace/c/${scope.conversationId}/gifs"
     val focus = remember { FocusRequester() }
+    val grid = rememberLazyGridState()
+    val colors = MaterialTheme.colorScheme
     var query by remember { mutableStateOf(initialQuery) }
     var loadedQuery by remember { mutableStateOf("") }
     var page by remember { mutableIntStateOf(1) }
     var next by remember { mutableIntStateOf(0) }
     var retry by remember { mutableIntStateOf(0) }
     var choices by remember { mutableStateOf(emptyList<ChatGifChoice>()) }
+    var shown by remember { mutableIntStateOf(GifBatchSize) }
     var selection by remember { mutableStateOf<ChatGifChoice?>(null) }
     var nonce by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(true) }
@@ -205,13 +215,21 @@ internal fun ChatGifPicker(
         error = ""
         if (page == 1) {
             choices = emptyList()
+            shown = GifBatchSize
             next = 0
+            grid.requestScrollToItem(0)
             if (query.isNotEmpty()) delay(350)
         }
         try {
             val term = query.trim()
             val result = api.get("$path?q=${Uri.encode(term)}&page=$page")
-            choices = choices + result.gifChoices()
+            val newChoices = result.gifChoices()
+            val firstNew = choices.size
+            choices = choices + newChoices
+            if (page > 1 && newChoices.isNotEmpty()) {
+                shown = firstNew + GifBatchSize
+                grid.requestScrollToItem(firstNew)
+            }
             next = result.optInt("next")
             loadedQuery = term
         } catch (failure: Exception) {
@@ -222,8 +240,8 @@ internal fun ChatGifPicker(
         }
     }
 
-    Dialog(onDismissRequest = { if (!sending) onDismiss() }) {
-        Surface(shape = RoundedCornerShape(20.dp)) {
+    Dialog(onDismissRequest = { if (!sending) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(modifier = Modifier.widthIn(max = 544.dp).fillMaxWidth(.94f), shape = RoundedCornerShape(20.dp)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("GIFs", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
@@ -249,21 +267,25 @@ internal fun ChatGifPicker(
                         if (selected.gif.credit.isNotBlank()) Text(selected.gif.credit, style = MaterialTheme.typography.labelSmall)
                     }
                 } else if (choices.isNotEmpty()) {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(3), modifier = Modifier.heightIn(max = 300.dp),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        items(choices) { choice ->
-                            Column {
+                    BoxWithConstraints(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                        val gap = 6.dp
+                        val tileWidth = (maxWidth - gap * (GifColumns - 1)) / GifColumns
+                        val displayHeight = tileWidth / GifTileRatio * GifRows + gap * (GifRows - 1)
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(GifColumns), state = grid,
+                            modifier = Modifier.heightIn(max = displayHeight),
+                            horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(gap),
+                        ) {
+                            items(choices.take(shown)) { choice ->
                                 KlipyImage(choice.preview, choice.gif.title.ifBlank { "Select GIF" },
-                                    Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(7.dp))
-                                        .clickable(enabled = !busy) {
+                                    Modifier.fillMaxWidth().aspectRatio(GifTileRatio).clip(RoundedCornerShape(8.dp))
+                                        .background(colors.surfaceContainer).clickable(enabled = !busy) {
                                             selection = choice
                                             nonce = UUID.randomUUID().toString()
                                             error = ""
-                                        }, ContentScale.Crop)
-                                if (choice.gif.credit.isNotBlank()) Text(choice.gif.credit,
-                                    style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        },
+                                    ContentScale.Fit,
+                                )
                             }
                         }
                     }
@@ -275,7 +297,6 @@ internal fun ChatGifPicker(
                         if (selected == null) TextButton({ retry++ }) { Text("Try again") }
                     }
                     selected == null && choices.isEmpty() -> Text("No GIFs found.")
-                    selected == null && next > 0 -> TextButton({ page = next }) { Text("Load more GIFs") }
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     KlipyAttribution(modifier = Modifier.weight(1f))
@@ -294,6 +315,17 @@ internal fun ChatGifPicker(
                                 })
                             }
                         }) { Text(if (sending) "Sending…" else if (onChoose != null) "Use GIF" else "Send GIF") }
+                    } else if (error.isBlank() && (shown < choices.size || next > 0)) {
+                        TextButton(enabled = !busy, onClick = {
+                            if (shown < choices.size) {
+                                val firstNew = shown
+                                shown += GifBatchSize
+                                grid.requestScrollToItem(firstNew)
+                            } else {
+                                busy = true
+                                page = next
+                            }
+                        }) { Text("Load more GIFs") }
                     }
                 }
             }

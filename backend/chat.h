@@ -233,7 +233,8 @@ bool official_automation_commands(const Context *, const char *prefix, Json *opt
 bare_response *official_automation_command(Context *, const char *command, const char *arguments);
 void klipy_command_option(const Context *, const char *prefix, Json *options);
 bare_response *klipy_command(Context *, const char *command, const char *arguments);
-bool klipy_available(void);
+bool klipy_available(sqlite3 *, Id workspace);
+bare_response *klipy_config(bare_request *);
 bare_response *klipy_gifs(bare_request *);
 bare_response *klipy_send(bare_request *);
 Id insert_klipy_message(Context *, Json *gif, Id quote, Id thread, const char *nonce);

@@ -1,6 +1,7 @@
 typedef struct {
     unsigned searches, shares;
     char customer[65];
+    bool rotated;
 } KlipyFixture;
 
 static bare_status klipy_fixture(void *context, const bare_request *r, const bare_http_call *call,
@@ -26,7 +27,8 @@ static bare_status klipy_fixture(void *context, const bare_request *r, const bar
             "\"file\":{\"md\":{\"gif\":{\"url\":\"https://static1.klipy.com/gif.gif?a=1&b=2\",\"width\":240,\"height\":180}},"
             "\"sm\":{\"gif\":{\"url\":\"https://static.klipy.com/small.gif\",\"width\":120,\"height\":90}}}}]}}";
     } else {
-        assert(call->method==BARE_POST && !strcmp(call->target,"/api/v1/fixture-key/gifs/share/approved-slug"));
+        assert(call->method==BARE_POST && fixture->rotated &&
+               !strcmp(call->target,"/api/v1/rotated-fixture-key/gifs/share/approved-slug"));
         Json *body=read_json(call->body);
         assert(body && !strcmp(str(body,"customer_id"),fixture->customer) && !strcmp(str(body,"q"),"nice work"));
         json_object_put(body);
@@ -41,7 +43,6 @@ static bare_status klipy_fixture(void *context, const bare_request *r, const bar
 
 static void klipy_flows(app_state *state)
 {
-    assert(setenv("SSC_KLIPY_API_KEY","fixture-key",1)==0);
     KlipyFixture fixture={0};
     state->klipy_http=(bare_http_client){.context=&fixture,.send=klipy_fixture};
     const bare_app app=app_routes(state);
@@ -61,14 +62,49 @@ static void klipy_flows(app_state *state)
     assert(bare_test_request(&app,&input,&answer)==BARE_OK && answer.code==404 && !fixture.searches);
     bare_test_response_destroy(&answer);
     const bare_str gif_command=BARE_STR("{\"text\":\"/gif nice work\"}");
+    const bare_str install=BARE_STR("{\"action\":\"install\",\"app\":\"gifs\"}");
+    const bare_str key=BARE_STR("{\"api_key\":\"fixture-key\"}");
     input.method=BARE_POST;
     input.target="/w/1/c/1/command";
     input.body=gif_command;
     assert(bare_test_request(&app,&input,&answer)==BARE_OK && answer.code==200);
-    assert(contains(answer.body,"enable GIFs") && !fixture.searches);
+    assert(contains(answer.body,"set up GIFs") && !fixture.searches);
     bare_test_response_destroy(&answer);
-    assert(run_sql(db,"INSERT INTO official_app_installations(workspace_id,app_key,installed_by) VALUES(1,'gifs',1)",""));
-    assert(run_sql(db,"INSERT INTO official_app_channels(workspace_id,app_key,channel_id,granted_by) VALUES(1,'gifs',1,1)",""));
+    input.target="/w/1/c/1/apps";
+    input.body=install;
+    assert(bare_test_request(&app,&input,&answer)==BARE_OK && answer.code==503);
+    bare_test_response_destroy(&answer);
+    input.target="/w/1/apps/gifs/config";
+    input.body=key;
+    headers[0].value=second_cookie;
+    headers[3].value=second.csrf;
+    assert(bare_test_request(&app,&input,&answer)==BARE_OK && answer.code==403);
+    bare_test_response_destroy(&answer);
+    input.method=BARE_GET;
+    input.body=(bare_str){0};
+    assert(bare_test_request(&app,&input,&answer)==BARE_OK && answer.code==403);
+    bare_test_response_destroy(&answer);
+    headers[0].value=cookie;
+    headers[3].value=ticket.csrf;
+    assert(bare_test_request(&app,&input,&answer)==BARE_OK && answer.code==200);
+    assert(contains(answer.body,"\"configured\":false"));
+    bare_test_response_destroy(&answer);
+    input.method=BARE_POST;
+    input.body=BARE_STR("{\"api_key\":\"bad/key\"}");
+    assert(bare_test_request(&app,&input,&answer)==BARE_OK && answer.code==422);
+    bare_test_response_destroy(&answer);
+    input.body=key;
+    assert(bare_test_request(&app,&input,&answer)==BARE_OK && answer.code==200);
+    assert(contains(answer.body,"\"configured\":true") && !contains(answer.body,"fixture-key") && !fixture.searches);
+    bare_test_response_destroy(&answer);
+    assert(!official_app_installed(db,1,"gifs"));
+    assert(!klipy_available(db,2));
+    input.target="/w/1/c/1/apps";
+    input.body=install;
+    assert(bare_test_request(&app,&input,&answer)==BARE_OK && answer.code==200);
+    bare_test_response_destroy(&answer);
+    input.target="/w/1/c/1/command";
+    input.body=gif_command;
     assert(bare_test_request(&app,&input,&answer)==BARE_OK && answer.code==200);
     assert(contains(answer.body,"\"gif_query\":\"nice work\"") && !fixture.searches);
     bare_test_response_destroy(&answer);
@@ -103,6 +139,14 @@ static void klipy_flows(app_state *state)
     bare_test_response_destroy(&answer);
     headers[0].value=cookie;
     headers[3].value=ticket.csrf;
+    input.target="/w/1/apps/gifs/config";
+    input.body=BARE_STR("{\"api_key\":\"rotated-fixture-key\"}");
+    assert(bare_test_request(&app,&input,&answer)==BARE_OK && answer.code==200);
+    assert(!contains(answer.body,"rotated-fixture-key"));
+    bare_test_response_destroy(&answer);
+    fixture.rotated=true;
+    input.target="/w/1/c/1/gifs";
+    input.body=(bare_str){body,strlen(body)};
     for (int attempt=0;attempt<2;attempt++) {
         assert(bare_test_request(&app,&input,&answer)==BARE_OK && answer.code==201 && fixture.shares==1);
         bare_test_response_destroy(&answer);
@@ -122,7 +166,12 @@ static void klipy_flows(app_state *state)
     assert(contains(answer.body,"<figure class=\"klipy-message\"><img src=") && !contains(answer.body,"href=\"https://static1.klipy.com/"));
     bare_test_response_destroy(&answer);
     assert(run_sql(db,"DELETE FROM messages WHERE nonce='test-gif-nonce';", ""));
-    assert(run_sql(db,"DELETE FROM official_app_installations WHERE workspace_id=1 AND app_key='gifs'", ""));
+    input.method=BARE_POST;
+    input.target="/w/1/apps";
+    input.body=BARE_STR("{\"action\":\"uninstall\",\"app\":\"gifs\"}");
+    assert(bare_test_request(&app,&input,&answer)==BARE_OK && answer.code==200);
+    bare_test_response_destroy(&answer);
+    assert(!klipy_available(db,1));
     assert(run_sql(db,"DELETE FROM sessions WHERE token IN (?,?)","ss",ticket.digest,second.digest));
     bare_session_clear(&ticket);
     bare_session_clear(&second);

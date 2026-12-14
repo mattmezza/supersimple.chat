@@ -22,7 +22,7 @@ static bool snapshot_schema_supported(sqlite3 *db)
         "channel_reminder_disables", "channel_reminders", "channels", "conversation_mutes", "digest_due",
         "files", "group_channels", "group_members", "hidden_dms", "hook_receipts", "integrations", "invitation_mail_links", "invitations",
         "link_cards", "link_gc", "live_user_versions", "live_workspace_versions", "meeting_remote_closures", "members", "message_links",
-        "message_search", "messages", "official_app_channels", "official_app_installations", "official_app_requests",
+        "message_search", "messages", "official_app_channels", "official_app_installations", "official_app_requests", "official_gif_config",
         "organizations", "participants", "pinned_messages", "poll_options", "push_subscriptions",
         "reactions", "rooms", "saved", "scheduled_messages", "section_channels", "sections", "sessions",
         "sidebar_orders", "sign_in_limits", "signals", "signup_emails", "signup_links", "signup_rules", "slash_commands", "slash_responses", "thread_followers", "thread_reads",

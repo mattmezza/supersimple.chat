@@ -30,11 +30,13 @@ For a systemd install, edit `/etc/supersimplechat/supersimplechat.env`. Keep sec
 
 ## GIF search with Klipy
 
-The GIF app shows **Requires setup** until the server has a Klipy key. Klipy requires written approval for server-side API calls. Request approval for this integration and use a key with ads disabled. The Chat server sends search requests to Klipy. Shared GIFs load directly from Klipy’s media servers. [Klipy integration requirements](https://docs.klipy.com/integration-requirements) · [Klipy API terms](https://klipy.com/support/api-terms)
+Klipy requires written approval for server-side API calls. Request approval for this integration and use a key with ads disabled. The Chat server sends search requests to Klipy. Shared GIFs load directly from Klipy’s media servers. [Klipy integration requirements](https://docs.klipy.com/integration-requirements) · [Klipy API terms](https://klipy.com/support/api-terms)
 
-1. Put the key in a private file readable by the Chat service account. For Docker, mount the file read-only and give UID 65532 read access.
-2. Set `SSC_KLIPY_API_KEY_FILE` to the file’s path in the Chat service environment and restart. If the deployment already injects secrets through environment variables, `SSC_KLIPY_API_KEY` also works.
-3. In **Apps**, install **GIFs** and enable it in a channel or across the workspace. Enter `/gif` or `/gif` followed by a search in the web or Android composer.
+1. In the [Klipy Partner Panel](https://partner.klipy.com/), open **API Keys** and create a platform to get a test key. Request production access from Klipy after testing. [Klipy quickstart](https://docs.klipy.com/)
+2. As a workspace admin, open **Workspace settings → Apps → GIFs → Set up** and save the key. Chat stores the key in the server database for that workspace. Use **GIF settings** to replace it and keep database backups private.
+3. Install **GIFs**, then enable it across the workspace or in a channel. Members can enter `/gif` followed by a search to preview a GIF privately, or open the GIF picker from the web or Android composer.
+
+If you previously configured a key in the server environment, save it in **Apps** for each workspace that uses GIFs. Existing installations keep their channel and workspace settings.
 
 ## Attachment storage
 

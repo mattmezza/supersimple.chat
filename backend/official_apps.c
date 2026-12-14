@@ -22,9 +22,9 @@ static const OfficialApp *find_app(const char *key)
     return NULL;
 }
 
-static bool available(const OfficialApp *app)
+static bool available(const Context *c, const OfficialApp *app)
 {
-    return strcmp(app->key, "gifs") || klipy_available();
+    return strcmp(app->key, "gifs") || klipy_available(c->db, c->workspace);
 }
 
 bool official_app_installed(sqlite3 *db, Id workspace, const char *app_key)
@@ -95,7 +95,8 @@ static Json *app_row(const Context *c, const OfficialApp *app)
     add_text(row, "name", app->name);
     add_text(row, "description", app->description);
     add_text(row, "icon", app->icon);
-    add_bool(row, "available", available(app));
+    bool configured = available(c, app);
+    add_bool(row, "available", configured);
 
     sqlite3_stmt *s = sql(c->db, "SELECT workspace_enabled FROM official_app_installations WHERE workspace_id=? AND app_key=?",
                          "is", ws, app->key);
@@ -109,7 +110,7 @@ static Json *app_row(const Context *c, const OfficialApp *app)
     add_bool(row, "installed", installed);
     add_bool(row, "workspace_enabled", workspace_enabled);
     add_bool(row, "granted", granted);
-    add_bool(row, "enabled", granted || workspace_enabled);
+    add_bool(row, "enabled", configured && (granted || workspace_enabled));
 
     s = sql(c->db, "SELECT status FROM official_app_requests WHERE workspace_id=? AND app_key=? AND user_id=? "
                    "AND ifnull(channel_id,0)=?", "isii", ws, app->key, c->actor->id, c->channel);
@@ -215,7 +216,7 @@ static enum AppResult decide_request(const Context *c, Id id, bool approve, cons
     if (channel && (!channel_access(c->db, channel, c->actor->id, &scope, NULL) || scope != c->workspace ||
                     !app_channel(c->db, c->workspace, channel))) return APP_MISSING;
     if (approve) {
-        if (!available(*app)) return APP_UNAVAILABLE;
+        if (!available(c, *app)) return APP_UNAVAILABLE;
         if (!eligible || (channel && (!channel_access(c->db, channel, requester, NULL, NULL) ||
                                       !channel_joined(c->db, channel, requester)))) return APP_INACTIVE;
         return saved(install_app(c, *app) && (!channel || grant_app(c, *app, channel)) &&
@@ -261,6 +262,7 @@ static enum AppResult change_app(const Context *c, const official_app_action_inp
     if (!*app) return APP_INVALID;
     const char *key = (*app)->key;
     const bool is_admin = admin(c);
+    const bool gifs = !strcmp(key, "gifs");
 
     if (!strcmp(key, "reminders")) {
         if (!c->channel || !can_manage(c)) return APP_DENIED;
@@ -272,16 +274,16 @@ static enum AppResult change_app(const Context *c, const official_app_action_inp
     }
     if (!strcmp(action, "request")) {
         if (!can_request(c)) return APP_DENIED;
-        if (!available(*app)) return APP_UNAVAILABLE;
+        if (!available(c, *app)) return APP_UNAVAILABLE;
         if (c->channel ? official_app_enabled(c->db, c->workspace, c->channel, key) :
                          official_app_installed(c->db, c->workspace, key)) return APP_INACTIVE;
         return saved(request_app(c, *app));
     }
     if (!strcmp(action, "install")) {
-        bool unrestricted = member_installs(c);
+        bool unrestricted = !gifs && member_installs(c);
         if (!(is_admin || (unrestricted && strcmp(c->role, "guest"))) ||
             (c->channel && !can_enable(c, unrestricted))) return APP_DENIED;
-        if (!available(*app)) return APP_UNAVAILABLE;
+        if (!available(c, *app)) return APP_UNAVAILABLE;
         return saved(install_app(c, *app) && (!c->channel || grant_app(c, *app, c->channel)) &&
                      resolve_app_requests(c, *app, 0, "approved") &&
                      (!c->channel || resolve_app_requests(c, *app, c->channel, "approved")));
@@ -292,8 +294,8 @@ static enum AppResult change_app(const Context *c, const official_app_action_inp
             return saved(run_sql(c->db, "DELETE FROM official_app_channels WHERE workspace_id=? AND app_key=? AND channel_id=?",
                                  "isi", c->workspace, key, c->channel));
         }
-        if (!can_enable(c, member_installs(c))) return APP_DENIED;
-        if (!available(*app)) return APP_UNAVAILABLE;
+        if ((gifs && !is_admin) || !can_enable(c, member_installs(c))) return APP_DENIED;
+        if (!available(c, *app)) return APP_UNAVAILABLE;
         if (!official_app_installed(c->db, c->workspace, key)) return APP_INACTIVE;
         return saved(grant_app(c, *app, c->channel) && resolve_app_requests(c, *app, c->channel, "approved"));
     }
@@ -304,11 +306,12 @@ static enum AppResult change_app(const Context *c, const official_app_action_inp
         return saved(run_sql(c->db, "DELETE FROM official_app_installations WHERE workspace_id=? AND app_key=?",
                    "is", c->workspace, key) && run_sql(c->db, "UPDATE official_app_requests SET status='denied',"
                    "decided_at=unixepoch(),decided_by=? WHERE workspace_id=? AND app_key=? AND status='pending'",
-                   "iis", c->actor->id, c->workspace, key));
+                   "iis", c->actor->id, c->workspace, key) &&
+                   (!gifs || run_sql(c->db, "DELETE FROM official_gif_config WHERE workspace_id=?", "i", c->workspace)));
     }
-    if (!strcmp(key, "gifs") && (!strcmp(action, "workspace-enable") || !strcmp(action, "workspace-disable"))) {
+    if (gifs && (!strcmp(action, "workspace-enable") || !strcmp(action, "workspace-disable"))) {
         bool enable = !strcmp(action, "workspace-enable");
-        if (enable && !available(*app)) return APP_UNAVAILABLE;
+        if (enable && !available(c, *app)) return APP_UNAVAILABLE;
         if (!official_app_installed(c->db, c->workspace, key)) return APP_INACTIVE;
         return saved(run_sql(c->db, "UPDATE official_app_installations SET workspace_enabled=? "
                              "WHERE workspace_id=? AND app_key=?", "iis", (Id)enable, c->workspace, key));

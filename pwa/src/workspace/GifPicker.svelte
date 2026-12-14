@@ -1,10 +1,12 @@
 <script>
   import { onMount, tick } from "svelte";
 
+  const batchSize = 9;
   let { initialQuery = "", load, send, close, confirmLabel = "Send GIF" } = $props();
-  let dialog, search;
+  let dialog, search, results;
   let query = $state("");
   let items = $state([]);
+  let shown = $state(batchSize);
   let next = $state(0);
   let busy = $state(false);
   let sending = $state(false);
@@ -13,6 +15,7 @@
   let term = "";
   let request;
   let timer;
+  let browseScroll = 0;
 
   onMount(() => {
     query = initialQuery;
@@ -32,6 +35,9 @@
     const value = query.trim();
     if (page === 1) {
       items = [];
+      shown = batchSize;
+      browseScroll = 0;
+      if (results) results.scrollTop = 0;
       selected = null;
       next = 0;
     }
@@ -39,15 +45,33 @@
     error = "";
     try {
       const result = await load(value, page, current.signal);
-      if (current.signal.aborted) return;
+      if (current.signal.aborted) return false;
       items = [...items, ...result.items];
       next = result.next;
       term = value;
+      return true;
     } catch (reason) {
       if (!current.signal.aborted) error = reason.message || "Couldn’t load GIFs.";
+      return false;
     } finally {
       if (request === current) busy = false;
     }
+  }
+
+  async function loadMore() {
+    const firstNew = Math.min(shown, items.length);
+    if (firstNew === items.length && !(await refresh(next))) return;
+    if (firstNew === items.length) return;
+    shown = firstNew + batchSize;
+    await tick();
+    const tile = results?.children[firstNew];
+    if (tile) results.scrollTop = tile.offsetTop;
+  }
+
+  function select(choice) {
+    browseScroll = results.scrollTop;
+    selected = choice;
+    error = "";
   }
 
   function waitForInput() {
@@ -75,7 +99,8 @@
   async function dismissSelection() {
     selected = null;
     await tick();
-    search.focus();
+    if (results) results.scrollTop = browseScroll;
+    search.focus({ preventScroll: true });
   }
 </script>
 
@@ -96,21 +121,19 @@
         {#if selected.gif.credit}<figcaption>{selected.gif.credit}</figcaption>{/if}
       </figure>
     {:else}
-      <div class="gif-results" aria-label={term ? "Search results" : "Trending GIFs"} aria-busy={busy}>
-        {#each items as choice}
-          <button type="button" disabled={busy} aria-label={choice.gif.title || "Select GIF"} onclick={() => { selected = choice; error = ""; }}>
+      <div class="gif-results" aria-label={term ? "Search results" : "Trending GIFs"} aria-busy={busy} bind:this={results}>
+        {#each items.slice(0, shown) as choice}
+          <button type="button" disabled={busy} aria-label={choice.gif.title || "Select GIF"} onclick={() => select(choice)}>
             <picture>
               {#if choice.still}<source srcset={choice.still} media="(prefers-reduced-motion: reduce)">{/if}
               <img src={choice.preview} alt="" loading="lazy" referrerpolicy="no-referrer">
             </picture>
-            {#if choice.gif.credit}<span class="gif-credit">{choice.gif.credit}</span>{/if}
           </button>
         {/each}
       </div>
       {#if busy}<p role="status">Loading GIFs…</p>
       {:else if !error && !items.length}<p role="status">No GIFs found.</p>
       {/if}
-      {#if next && !busy}<button type="button" class="secondary" onclick={() => refresh(next)}>Load more GIFs</button>{/if}
     {/if}
     {#if error}<p class="gif-error" role="alert">{error}</p>{/if}
     <footer class="gif-footer">
@@ -118,20 +141,34 @@
       {#if selected}
         <button type="button" class="secondary" onclick={dismissSelection} disabled={sending}>Back</button>
         <button type="button" class="primary" onclick={share} disabled={sending}>{sending && confirmLabel === "Send GIF" ? "Sending…" : confirmLabel}</button>
+      {:else if shown < items.length || next}
+        <button type="button" class="secondary" onclick={loadMore} disabled={busy}>Load more GIFs</button>
       {/if}
     </footer>
   </div>
 </dialog>
 
 <style>
-  .gif-picker { width: min(32rem, calc(100% - 2rem)); }
-  .picker-content { display: grid; gap: .85rem; }
-  .gif-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(7rem, 100%), 1fr)); gap: .4rem; max-height: min(46vh, 24rem); overflow: auto; }
+  .gif-picker { width: min(34rem, calc(100% - 1.25rem)); }
+  .gif-picker[open] { display: flex; flex-direction: column; overflow: hidden; }
+  .dialog-head { flex: none; }
+  .picker-content { display: flex; flex-direction: column; gap: .75rem; min-block-size: 0; overflow: auto; container-type: inline-size; }
+  .picker-content > :not(.gif-results) { flex: none; }
+  .picker-content p { margin: 0; }
+  .gif-results {
+    --gif-gap: .5rem;
+    position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-content: start;
+    gap: var(--gif-gap); min-block-size: 0; max-block-size: min(62dvh, calc(75cqi + var(--gif-gap) / 2));
+    overflow: auto; scrollbar-width: thin;
+  }
   .gif-results:empty { display: none; }
-  .gif-results button { position: relative; padding: 0; border: 0; border-radius: .45rem; overflow: hidden; background: var(--panel); }
+  .gif-results button {
+    position: relative; aspect-ratio: 4 / 3; min-inline-size: 0; padding: 0; border: 0;
+    border-radius: .45rem; overflow: hidden; background: var(--soft);
+  }
   .gif-results button:focus-visible { outline-offset: -3px; }
-  .gif-results img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
-  .gif-credit { position: absolute; left: 0; right: 0; bottom: 0; padding: .25rem; background: #0009; color: white; font-size: .72rem; overflow-wrap: anywhere; }
+  .gif-results picture { position: absolute; inset: 0; }
+  .gif-results img { display: block; inline-size: 100%; block-size: 100%; object-fit: contain; }
   .chosen-gif { margin: 0; text-align: center; }
   .chosen-gif img { max-width: 100%; max-height: min(42vh, 21rem); border-radius: .45rem; }
   .gif-error { color: var(--danger); }

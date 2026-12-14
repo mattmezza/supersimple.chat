@@ -23,7 +23,6 @@ async function freePort() {
 const port=await freePort();
 const base=`http://127.0.0.1:${port}`;
 env.BARE_LISTEN=`127.0.0.1:${port}`;
-env.SSC_KLIPY_API_KEY='browser-fixture-key';
 const defaultVideocalls=resolve('build/videocalls-v020/videocalls-linux-'+(process.arch==='arm64'?'arm64':'amd64'));
 const videocalls=process.env.SSC_TEST_VIDEOCALLS || (existsSync(defaultVideocalls) && defaultVideocalls);
 let callServer, controlProxy, callServerLog='';
@@ -2628,10 +2627,26 @@ with sqlite3.connect(sys.argv[1]) as db:
     await owner.waitForURL(url=>url.pathname.startsWith(secondHome+'/'));
     await dot.waitFor({state:'hidden',...timeout});
 
+    await owner.goto(base+secondHome+'/settings/apps');
+    const gifApp=owner.locator('[data-app="gifs"]');
+    await gifApp.getByText('Requires setup',{exact:true}).waitFor(timeout);
+    assert.equal(await gifApp.getByRole('button',{name:'Install',exact:true}).count(),0);
+    await gifApp.getByRole('button',{name:'Set up',exact:true}).click();
+    assert.equal(await gifApp.getByRole('link',{name:'Klipy Partner Panel'}).getAttribute('href'),'https://partner.klipy.com/');
+    const apiKey=gifApp.getByLabel('Klipy API key',{exact:true});
+    assert.equal(await apiKey.getAttribute('type'),'password');
+    await apiKey.fill('browser-fixture-key');
+    await gifApp.getByRole('button',{name:'Save key',exact:true}).click();
+    await gifApp.getByRole('button',{name:'Install',exact:true}).waitFor(timeout);
+    assert.deepEqual(await json(owner,secondPath+'/apps/gifs/config'),{configured:true});
+    assert.deepEqual(await json(owner,`/w/${ws}/apps/gifs/config`),{configured:false});
+    const configuredGif=(await json(owner,secondPath+'/apps')).apps.find(app=>app.key==='gifs');
+    assert.ok(configuredGif.available && !configuredGif.installed && !configuredGif.enabled);
+    await gifApp.getByRole('button',{name:'GIF settings',exact:true}).click();
+    assert.equal(await gifApp.getByLabel('New Klipy API key',{exact:true}).inputValue(),'');
     await owner.goto(base+secondHome+`/apps?channel=${secondGeneral}`);
     await owner.locator('[data-app="reminders"]').getByText('Enabled in this channel',{exact:true}).waitFor(timeout);
     assert.equal(await owner.locator('[data-app="polls"]').count(),0);
-    const gifApp=owner.locator('[data-app="gifs"]');
     await gifApp.getByRole('button',{name:'Install and enable',exact:true}).click();
     await gifApp.getByText('Enabled in this channel',{exact:true}).waitFor(timeout);
     await owner.getByRole('button',{name:'Back to channel',exact:true}).click();
@@ -2641,13 +2656,21 @@ with sqlite3.connect(sys.argv[1]) as db:
             expires:Math.floor(Date.now()/1000)+1800,signature:'a'.repeat(64)};
     };
     const gifChoices=[gifChoice('applause','Applause'),gifChoice('high-five','High five')];
+    const browseChoices=Array.from({length:21},(_,idx)=>gifChoice(`pole-position-${idx+1}`,`Pole position ${idx+1}`));
     const selectedGif=gifChoice('celebration','Celebration GIF');
     const gifSends=[];
     await owner.route('https://static.klipy.com/**',route=>route.fulfill({
         contentType:'image/gif',body:Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64'),
     }));
+    const browseRequests=[];
     await owner.route('**/gifs?*',route=>{
-        const q=new URL(route.request().url()).searchParams.get('q');
+        const {searchParams}=new URL(route.request().url());
+        const q=searchParams.get('q');
+        if (q==='pole position') {
+            const page=Number(searchParams.get('page'));
+            browseRequests.push(page);
+            return route.fulfill({json:page===1 ? {items:browseChoices.slice(0,18),next:2} : {items:browseChoices.slice(18),next:0}});
+        }
         const items=q==='celebration' ? [selectedGif] : q==='no matches' ? [] : gifChoices;
         return route.fulfill({json:{items,next:0}});
     });
@@ -2679,6 +2702,20 @@ with sqlite3.connect(sys.argv[1]) as db:
     await post(owner,'/gif');
     await gifPreview.getByRole('img').waitFor(timeout);
     await gifPreview.getByRole('button',{name:'Browse',exact:true}).click();
+    await gifPicker.getByRole('searchbox').fill('pole position');
+    const tiles=gifPicker.getByRole('button',{name:/^Pole position \d+$/});
+    await tiles.nth(8).waitFor(timeout);
+    assert.equal(await tiles.count(),9);
+    const tile=await tiles.first().boundingBox();
+    assert.ok(Math.abs(tile.width/tile.height-4/3)<0.03);
+    assert.equal(await tiles.first().locator('img').evaluate(img=>getComputedStyle(img).objectFit),'contain');
+    const loadMore=gifPicker.getByRole('button',{name:'Load more GIFs'});
+    await loadMore.click();
+    assert.equal(await tiles.count(),18);
+    assert.deepEqual(browseRequests,[1]);
+    await loadMore.click();
+    await tiles.nth(20).waitFor(timeout);
+    assert.deepEqual(browseRequests,[1,2]);
     await gifPicker.getByRole('searchbox').fill('celebration');
     await gifPicker.getByRole('button',{name:'Celebration GIF'}).click();
     await gifPicker.getByRole('button',{name:'Use GIF'}).click();

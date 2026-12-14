@@ -3,9 +3,9 @@
   import DataBox from "./DataBox.svelte";
   import Icon from "./Icon.svelte";
 
-  let { data: initial, route, api, confirmAction, showWebhook, toast, showApps, showChannel,
+  let { data: initial, route, api, confirmAction, showWebhook, toast, showApps, showChannel, gifConfig,
     channel = 0, channels = [], embedded = false } = $props();
-  let saved = $state(), busy = $state(false), configuration = $state(""), destination = $state(0);
+  let saved = $state(), busy = $state(false), configuration = $state(""), destination = $state(0), gifError = $state("");
   let data = $derived(saved || initial);
   let appNames = $derived(Object.fromEntries(data.apps.map(app => [app.key, app.name])));
 
@@ -50,6 +50,36 @@
   function removeWebhook(webhook) {
     confirmAction(`Remove ${webhook.name}?`, "This webhook URL will stop working immediately.", "Remove webhook",
       () => change("webhook-delete", { app: "webhooks", id: webhook.id }));
+  }
+
+  function toggleGifSetup() {
+    gifError = "";
+    configuration = configuration === "gifs" ? "" : "gifs";
+  }
+
+  async function saveGifKey(event) {
+    event.preventDefault();
+    if (busy) return;
+    const form = event.currentTarget;
+    const key = new FormData(form).get("api_key").trim();
+    if (!/^[A-Za-z0-9_-]{1,256}$/.test(key)) {
+      gifError = "Enter a Klipy API key using letters, numbers, hyphens, or underscores.";
+      return;
+    }
+    busy = true;
+    gifError = "";
+    try {
+      const result = await api(gifConfig, { api_key: key });
+      if (!result.configured) throw Error("The Klipy API key could not be saved.");
+      form.reset();
+      const apps = data.apps.map(app => app.key === "gifs"
+        ? { ...app, available: true, enabled: app.granted || app.workspace_enabled } : app);
+      saved = { ...data, apps };
+      configuration = "";
+      toast("Klipy API key saved.");
+    } catch (error) {
+      gifError = error.message;
+    } finally { busy = false; }
   }
 </script>
 
@@ -109,6 +139,9 @@
 {#if embedded}<h2 class="app-heading">App catalog</h2>{/if}
 <section class="app-grid" aria-label="App catalog">
   {#each data.apps as app (app.key)}
+    {@const gifs = app.key === "gifs"}
+    {@const canInstall = gifs ? data.admin : data.can_install}
+    {@const canEnable = gifs ? data.admin : data.can_enable}
     <article class="app-card" data-app={app.key}>
       <div class="app-card-header">
         <span class="app-icon"><Icon name={app.icon}/></span>
@@ -119,7 +152,9 @@
       </div>
       <div class="app-footer">
         <div class="app-status">
-          {#if !app.available}<span>Requires setup</span>
+          {#if !app.available}
+            {#if app.installed}<span>{channel ? "Installed in workspace" : "Installed"}</span>{/if}
+            <span>Requires setup</span>
           {:else if app.key === "reminders" && !channel}<span><Icon name="check"/> Enabled by default</span>
           {:else if app.key === "reminders" && !app.enabled}<span>Disabled in this channel</span>
           {:else if app.workspace_enabled}<span><Icon name="check"/> Enabled across workspace</span>
@@ -131,6 +166,12 @@
           {:else if app.request_status === "approved"}<span>Request approved</span>{/if}
         </div>
         <div class="app-actions">
+          {#if gifs && data.admin}
+            <button type="button" class={app.available ? "secondary" : "primary"} disabled={busy}
+              aria-expanded={configuration === app.key} onclick={toggleGifSetup}>
+              {configuration === app.key ? "Hide GIF settings" : app.available ? "GIF settings" : "Set up"}
+            </button>
+          {/if}
           {#if channel}
             {#if app.granted && data.can_manage}
               <button type="button" class="secondary" disabled={busy} onclick={() => disable(app)}>
@@ -138,9 +179,9 @@
             {:else if app.key === "reminders" && !app.enabled && data.can_manage}
               <button type="button" class="primary" disabled={busy} onclick={() => change("enable", { app: app.key })}>Enable in channel</button>
             {:else if app.key !== "reminders" && app.available && !app.enabled}
-              {#if app.installed && data.can_enable}
+              {#if app.installed && canEnable}
                 <button type="button" class="primary" disabled={busy} onclick={() => change("enable", { app: app.key })}>Enable in channel</button>
-              {:else if !app.installed && data.can_install && data.can_enable}
+              {:else if !app.installed && canInstall && canEnable}
                 <button type="button" class="primary" disabled={busy} onclick={() => change("install", { app: app.key })}>Install and enable</button>
               {:else if data.can_request && !app.requested}
                 <button type="button" class="secondary" disabled={busy} onclick={() => change("request", { app: app.key })}>Request for channel</button>
@@ -158,7 +199,7 @@
             {/if}
             <button type="button" class="secondary" disabled={busy} onclick={() => uninstall(app)}>Uninstall</button>
           {:else if !app.installed && app.available}
-            {#if data.can_install}
+            {#if canInstall}
               <button type="button" class="primary" disabled={busy} onclick={() => change("install", { app: app.key })}>Install</button>
             {:else if data.can_request && !app.requested}
               <button type="button" class="secondary" disabled={busy} onclick={() => change("request", { app: app.key })}>Request app</button>
@@ -166,11 +207,20 @@
           {/if}
         </div>
       </div>
-      {#if !app.available && data.admin}
-        <p class="app-usage">Ask whoever runs your server to <a href="https://supersimple.chat/docs/configure/#gif-search-with-klipy"
-          target="_blank" rel="noopener noreferrer">configure GIF search with Klipy</a>.</p>
+      {#if gifs && configuration === app.key && data.admin}
+        <form class="form-stack app-usage gif-setup" onsubmit={saveGifKey}>
+          <svelte:element this={embedded ? "h4" : "h3"}>GIF setup</svelte:element>
+          <p>Open API Keys in the <a href="https://partner.klipy.com/" target="_blank" rel="noopener noreferrer">Klipy Partner Panel</a>
+            and create a platform to get a test key.</p>
+          <p>Klipy requires written approval for server-side requests. <a href="https://docs.klipy.com/" target="_blank" rel="noopener noreferrer">Klipy setup instructions</a></p>
+          <label>{app.available ? "New Klipy API key" : "Klipy API key"}
+            <input type="password" name="api_key" required maxlength="256" autocomplete="off" autocapitalize="none" spellcheck="false" disabled={busy} />
+          </label>
+          {#if gifError}<p class="form-error" role="alert">{gifError}</p>{/if}
+          <button type="submit" class="primary" disabled={busy}>Save key</button>
+        </form>
       {/if}
-      {#if app.enabled && app.key === "gifs"}
+      {#if gifs && app.enabled && app.available}
         <p class="app-usage">Enter <code>/gif</code> followed by what you want to find, or choose GIFs in the composer.</p>
       {/if}
       {#if app.enabled && configuration === app.key && (app.key === "rss" || app.key === "reminders")}
@@ -206,7 +256,9 @@
   .app-page-head .app-back { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; color: var(--muted); }
   .app-channel-switch { margin-block: 16px; }
   .app-policy { max-width: 420px; }
-  .app-policy button, .webhook-form button { justify-self: start; }
+  .app-policy button, .webhook-form button, .gif-setup button { justify-self: start; }
+  .gif-setup :is(h3, h4) { margin: 0; }
+  .gif-setup a { color: var(--brand); text-decoration: underline; }
   .request-list { list-style: none; margin: 0; padding: 0; }
   .request-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; }
   .request-list li span { color: var(--muted); display: block; font-size: 13px; }

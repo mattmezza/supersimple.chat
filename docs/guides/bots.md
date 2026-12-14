@@ -6,7 +6,7 @@ Open **Apps** in the workspace sidebar, or open **Apps in this channel** from th
 | --- | --- |
 | RSS Feeds | Subscribe a channel to a public RSS or Atom URL with `/feed subscribe https://example.com/feed.xml`. Use `/feed list` to see subscriptions. |
 | Reminders | Enter `/remind me about Anton's msg tomorrow` for a private message, or `/remind here "Standup time @here: pls post in 🧵" every working day at 9am` for a channel message. Use `/remind list` to see upcoming reminders. |
-| GIFs | Enter `/gif good morning` or open the GIF picker in the composer. Choose a result to send it. Your server operator can [configure GIF search](/docs/configure/#gif-search-with-klipy). |
+| GIFs | Enter `/gif good morning` to preview a GIF privately, or open the GIF picker in the composer. A workspace admin [sets up GIF search](/docs/configure/#gif-search-with-klipy) and enables the app. |
 | Incoming Webhooks | Enable it in a channel, then have an admin create a webhook URL for a service to post updates. Send JSON such as `{"text":"Build finished"}` to that URL. |
 
 Reminders work by default. Channel managers can disable them from the channel’s **Apps** page. Disabling them cancels the channel’s scheduled reminders. Personal reminders arrive in a private **Personal reminders** conversation. Dates without a time use 9am in your time zone, and working days are Monday through Friday.

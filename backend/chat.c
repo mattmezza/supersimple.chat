@@ -1220,7 +1220,7 @@ bare_response *timeline(bare_request *r)
     add_int(prefs,"can_post",joined && !number(c.db,"SELECT archived FROM channels WHERE id=?","i",c.channel) &&
         channel_post_allowed(c.db,c.channel,c.actor->id));
     add_int(prefs,"thread_locked",thread_locked(c.db,c.channel,thread));
-    add_int(prefs,"gifs",flag(prefs,"can_post") && !flag(prefs,"thread_locked") && klipy_available() &&
+    add_int(prefs,"gifs",flag(prefs,"can_post") && !flag(prefs,"thread_locked") && klipy_available(c.db,c.workspace) &&
             official_app_enabled(c.db,c.workspace,c.channel,"gifs"));
     Id display=flag(prefs,"show_display");
     bool anchored=around && !before && !after && created;

@@ -336,6 +336,7 @@ export function createPanels(ui) {
     return {
       route, channel, api, confirmAction, toast,
       showApps: apps, showChannel: selectChannel,
+      gifConfig: workspacePath() + "/apps/gifs/config",
       channels: (getState().data?.channels || []).filter(room => room.kind !== "dm" && !room.archived)
         .sort((a, b) => a.name.localeCompare(b.name)),
       showWebhook: (token) => secret("Webhook created", "Send a JSON message to this URL. Copy it now so you can configure your app.",
