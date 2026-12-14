@@ -8,17 +8,36 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 
 internal class NativeSignInAttempt(
-    val api: ChatApi,
+    private val api: ChatApi,
     val requestId: String,
-    val browserUrl: String,
     private val verifier: String,
-    val expiresAt: Long,
+    private val expiresAt: Long,
 ) {
     suspend fun exchange(callback: NativeSignInCallback): String? {
         require(callback.requestId == requestId && expiresAt > System.currentTimeMillis()) {
             "This sign-in attempt has expired. Start sign-in again."
         }
         return api.exchangeNativeSso(obj("request" to requestId, "code" to callback.code, "verifier" to verifier))
+    }
+
+    fun save(storage: ChatStorage) {
+        storage.savePendingSignIn(api.server, obj("request" to requestId,
+            "verifier" to verifier, "expires" to expiresAt).toString())
+    }
+
+    companion object {
+        fun restore(api: ChatApi, storage: ChatStorage): NativeSignInAttempt? {
+            val stored = storage.pendingSignIn(api.server) ?: return null
+            val attempt = runCatching {
+                val data = JSONObject(stored)
+                NativeSignInAttempt(api, data.getString("request"), data.getString("verifier"), data.getLong("expires"))
+            }.getOrNull()
+            if (attempt == null || attempt.expiresAt <= System.currentTimeMillis()) {
+                storage.savePendingSignIn(api.server, null)
+                return null
+            }
+            return attempt
+        }
     }
 }
 
@@ -36,7 +55,7 @@ internal class NativeSignInCallback(val requestId: String, val code: String) {
     }
 }
 
-internal suspend fun ChatApi.beginNativeSso(webPath: String, loginPath: String): NativeSignInAttempt? {
+internal suspend fun ChatApi.beginNativeSso(webPath: String, loginPath: String): Pair<NativeSignInAttempt, String>? {
     val broker = server.resolve(webPath)
     val destination = broker?.queryParameter("rd")?.let(server::resolve)
     require(broker != null && destination != null && server.sameOrigin(broker) && server.sameOrigin(destination) &&
@@ -68,7 +87,7 @@ internal suspend fun ChatApi.beginNativeSso(webPath: String, loginPath: String):
         browser.password.isNotEmpty() || browser.fragment != null || browser.encodedPath != "/oauth2/start" ||
         browser.queryParameterNames != setOf("rd") || browser.queryParameterValues("rd") != listOf("/auth/sso?android=$request") ||
         expires <= System.currentTimeMillis()) throw IOException("This server returned an unexpected sign-in response.")
-    return NativeSignInAttempt(this, request, browser.toString(), verifier, expires)
+    return NativeSignInAttempt(this, request, verifier, expires) to browser.toString()
 }
 
 private val HexSecret = Regex("[a-f0-9]{64}")

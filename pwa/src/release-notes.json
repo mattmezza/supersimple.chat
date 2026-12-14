@@ -1,4 +1,8 @@
 {
+  "android-v0.2.1": {
+    "title": "Google sign-in on Android",
+    "summary": "After choosing your Google account, tap Open Super Simple Chat in your browser to finish signing in to the app."
+  },
   "v0.18.1": {
     "title": "Share GIFs across your workspace",
     "summary": "Enable GIFs once for all channels and direct messages on web and Android, including new conversations.",

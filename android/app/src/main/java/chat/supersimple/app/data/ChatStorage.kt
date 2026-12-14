@@ -36,8 +36,16 @@ internal class ChatStorage(private val context: Context) {
         preferences.edit().putString("servers", JSONArray(servers(server)).toString()).apply()
     }
 
-    fun get(server: HttpUrl, name: String): String? {
-        val key = "$server$name"
+    fun get(server: HttpUrl, name: String): String? = readSecret("$server$name")
+
+    fun put(server: HttpUrl, name: String, value: String?) = writeSecret("$server$name", value)
+
+    // Keep the browser handoff when startup clears cached account data for a signed-out server.
+    fun pendingSignIn(server: HttpUrl): String? = readSecret("android-sign-in:$server")
+
+    fun savePendingSignIn(server: HttpUrl, value: String?) = writeSecret("android-sign-in:$server", value)
+
+    private fun readSecret(key: String): String? {
         val encoded = preferences.getString(key, null) ?: return null
         return runCatching {
             val input = Base64.decode(encoded, Base64.NO_WRAP)
@@ -48,8 +56,7 @@ internal class ChatStorage(private val context: Context) {
         }.getOrNull()
     }
 
-    fun put(server: HttpUrl, name: String, value: String?) {
-        val key = "$server$name"
+    private fun writeSecret(key: String, value: String?) {
         val editor = preferences.edit()
         if (value == null) {
             editor.remove(key).apply()

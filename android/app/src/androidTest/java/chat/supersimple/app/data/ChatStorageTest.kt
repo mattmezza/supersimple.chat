@@ -21,6 +21,31 @@ import org.junit.Test
 
 class ChatStorageTest {
     @Test
+    fun restoresPendingBrowserSignInAfterSignedOutStartup() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val server = "https://android-sign-in.example.test/".toHttpUrl()
+        val other = "https://android-sign-in-other.example.test/".toHttpUrl()
+        val storage = ChatStorage(context)
+        val request = "a".repeat(64)
+        val verifier = "b".repeat(43)
+        val api = ChatApi(server, storage)
+        try {
+            NativeSignInAttempt(api, request, verifier, future()).save(storage)
+            storage.clear(server)
+
+            val restarted = ChatStorage(context)
+            assertEquals(request, NativeSignInAttempt.restore(ChatApi(server, restarted), restarted)?.requestId)
+            assertNull(NativeSignInAttempt.restore(ChatApi(other, restarted), restarted))
+
+            NativeSignInAttempt(api, request, verifier, 1).save(storage)
+            assertNull(NativeSignInAttempt.restore(api, restarted))
+            assertNull(restarted.pendingSignIn(server))
+        } finally {
+            storage.savePendingSignIn(server, null)
+        }
+    }
+
+    @Test
     fun reusesOnlyVersionedPhotosWithinTheSameSession() = runBlocking {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ChatApplication
         val server = "https://android-photos.example.test/".toHttpUrl()

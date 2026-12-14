@@ -88,7 +88,8 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
     private var scheduledVersion = ""
     private var link: Uri? = null
     private var pendingCall: Uri? = null
-    private var nativeSignIn: NativeSignInAttempt? = null
+    private var pendingSsoCallback: Uri? = null
+    private var exchangingSso = false
     private var previousDestination: ChatDestination = ChatDestination.Home
     private val timelines = mutableMapOf<ChatScope, ChatTimeline>()
     private val revision = mutableMapOf<ChatScope, Long>()
@@ -158,7 +159,12 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
                 if (error is CancellationException) throw error
                 if (api === currentApi) screen.update { it.copy(authError = error.readable(), ready = true) }
             } finally {
-                if (api === currentApi) screen.update { it.copy(busy = false) }
+                if (api === currentApi) {
+                    screen.update { it.copy(busy = false) }
+                    val callback = pendingSsoCallback
+                    pendingSsoCallback = null
+                    if (callback != null) completeSso(callback)
+                }
             }
         }
     }
@@ -179,8 +185,8 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
 
     fun authenticate(intent: String, form: JSONObject) {
         if (screen.value.busy) return
-        nativeSignIn = null
         val api = currentApi
+        storage.savePendingSignIn(api.server, null)
         navigation?.cancel()
         navigation = viewModelScope.launch {
             screen.update { it.copy(busy = true, authError = "", authMessage = "") }
@@ -209,23 +215,24 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
         if (screen.value.busy || api !== currentApi) return
         navigation?.cancel()
         navigation = viewModelScope.launch {
-            nativeSignIn = null
             screen.update { it.copy(busy = true, authError = "", authMessage = "", webSignInUrl = null) }
             try {
-                val attempt = api.beginNativeSso(path, screen.value.authPath)
+                storage.savePendingSignIn(api.server, null)
+                val signIn = api.beginNativeSso(path, screen.value.authPath)
                 if (api !== currentApi) return@launch
-                if (attempt == null) {
+                if (signIn == null) {
                     val loginPage = screen.value.authPath
                     val start = if (api.server.resolve(loginPage)?.queryParameter("verify") != null) loginPage else path
                     screen.update { it.copy(webSignInUrl = api.url(start)) }
                 } else {
-                    nativeSignIn = attempt
-                    openBrowser(attempt.browserUrl)
+                    val (attempt, browserUrl) = signIn
+                    attempt.save(storage)
+                    openBrowser(browserUrl)
                 }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 if (api === currentApi) {
-                    nativeSignIn = null
+                    storage.savePendingSignIn(api.server, null)
                     browserSignInError(error)
                 }
             } finally {
@@ -251,19 +258,25 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
     }
 
     fun completeSso(uri: Uri) {
+        val api = currentApi
+        if (api.hasSession || exchangingSso) return
+        if (!screen.value.ready) {
+            pendingSsoCallback = uri
+            return
+        }
         val callback = NativeSignInCallback.fromUri(uri)
-        val attempt = nativeSignIn
-        if (callback == null || attempt == null || attempt.api !== currentApi || callback.requestId != attempt.requestId) {
+        val attempt = NativeSignInAttempt.restore(api, storage)
+        if (callback == null || attempt == null || callback.requestId != attempt.requestId) {
             authError("Open Super Simple Chat and start sign-in again.")
             return
         }
         navigation?.cancel()
+        exchangingSso = true
         navigation = viewModelScope.launch {
-            val api = attempt.api
             screen.update { it.copy(busy = true, authError = "", authMessage = "") }
             try {
                 val joined = attempt.exchange(callback)
-                nativeSignIn = null
+                storage.savePendingSignIn(api.server, null)
                 if (api !== currentApi) return@launch
                 if (joined != null && link == null) link = Uri.parse(api.url(joined))
                 enter(api)
@@ -271,6 +284,7 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
                 if (error is CancellationException) throw error
                 if (api === currentApi) authError(error.readable())
             } finally {
+                exchangingSso = false
                 if (api === currentApi) screen.update { it.copy(busy = false) }
             }
         }
@@ -514,7 +528,8 @@ internal class ChatViewModel(application: Application) : AndroidViewModel(applic
     private fun stop() {
         app.clearAccountImages()
         calls.reset()
-        nativeSignIn = null
+        pendingSsoCallback = null
+        storage.savePendingSignIn(currentApi.server, null)
         navigation?.cancel()
         work?.cancel()
         search?.cancel()

@@ -93,7 +93,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         pendingServer = savedInstanceState?.getString("pending-server")
         enableEdgeToEdge()
-        if (savedInstanceState == null) handleIntent(intent)
+        if (savedInstanceState == null || intent?.data?.scheme == "chat.supersimple.app") handleIntent(intent)
         setContent {
             val state by model.state.collectAsStateWithLifecycle()
             val api by model.api.collectAsStateWithLifecycle()
@@ -256,8 +256,10 @@ class MainActivity : ComponentActivity() {
                 }
             Intent.ACTION_VIEW -> {
                 val uri = intent.data
-                if (uri?.scheme == "chat.supersimple.app") model.completeSso(uri)
-                else {
+                if (uri?.scheme == "chat.supersimple.app") {
+                    setIntent(Intent(intent).setData(null))
+                    model.completeSso(uri)
+                } else {
                     model.calls.minimize(true)
                     model.acceptLink(uri)
                 }
