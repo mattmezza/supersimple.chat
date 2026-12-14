@@ -17,7 +17,7 @@
 
   function accessStatus(app) {
     if (!app.available) return "Requires setup";
-    if (app.workspace_enabled) return "Enabled across workspace";
+    if (app.workspace_enabled) return "Enabled in all channels and DMs";
     if (app.granted) return "Enabled in this channel";
     if (app.key === "reminders") return "Disabled in this channel";
     if (app.installed) return "Installed in workspace";
@@ -93,7 +93,7 @@
         {#if gifs && !selected.available && data.admin}
           <a class="primary" href={workspaceSettingsLink} onclick={(event) => follow(event, showWorkspaceSettings)}>Open workspace settings</a>
         {/if}
-        {#if selected.granted && data.can_manage}
+        {#if selected.granted && !selected.workspace_enabled && data.can_manage}
           <button type="button" class="secondary" disabled={busy} onclick={() => disable(selected)}>
             {selected.key === "reminders" ? "Disable in channel" : "Remove channel access"}
           </button>

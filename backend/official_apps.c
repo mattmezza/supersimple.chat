@@ -316,8 +316,10 @@ static enum AppResult change_app(const Context *c, const official_app_action_inp
     }
     if (gifs && (!strcmp(action, "workspace-enable") || !strcmp(action, "workspace-disable"))) {
         bool enable = !strcmp(action, "workspace-enable");
-        if (enable && !available(c, *app)) return APP_UNAVAILABLE;
-        if (!official_app_installed(c->db, c->workspace, key)) return APP_INACTIVE;
+        if (enable) {
+            if (!available(c, *app)) return APP_UNAVAILABLE;
+            if (!install_app(c, *app) || !resolve_app_requests(c, *app, 0, "approved")) return APP_ERROR;
+        } else if (!official_app_installed(c->db, c->workspace, key)) return APP_INACTIVE;
         return saved(run_sql(c->db, "UPDATE official_app_installations SET workspace_enabled=? "
                              "WHERE workspace_id=? AND app_key=?", "iis", (Id)enable, c->workspace, key));
     }

@@ -7,6 +7,7 @@
     selectedApp = "", appLink, showWorkspaceSettings, workspaceSettingsLink,
     channel = 0, channels = [], embedded = false } = $props();
   let saved = $state(), busy = $state(false), gifSetupOpen = $state(false), destination = $state(0), gifError = $state("");
+  let gifAccess = $state();
   let data = $derived(saved || initial);
   let appNames = $derived(Object.fromEntries(data.apps.map(app => [app.key, app.name])));
 
@@ -27,7 +28,9 @@
 
   function uninstall(app) {
     confirmAction(`Uninstall ${app.name}?`, "This removes access across the workspace and stops any activity from the app.",
-      "Uninstall app", () => change("uninstall", { app: app.key }));
+      "Uninstall app", async () => {
+        if (await change("uninstall", { app: app.key }) && app.key === "gifs") gifAccess = undefined;
+      });
   }
 
   function toggleGifSetup() {
@@ -58,6 +61,15 @@
     } catch (error) {
       gifError = error.message;
     } finally { busy = false; }
+  }
+
+  async function saveGifAccess(event, app) {
+    event.preventDefault();
+    const action = gifAccess === "all" ? "workspace-enable" : app.installed ? "workspace-disable" : "install";
+    if (await change(action, { app: app.key })) {
+      gifAccess = undefined;
+      toast("GIF access saved.");
+    }
   }
 </script>
 
@@ -116,7 +128,7 @@
   <section class="app-grid" aria-label="App catalog">
     {#each data.apps as app (app.key)}
       {@const gifs = app.key === "gifs"}
-      {@const canInstall = gifs ? data.admin : data.can_install}
+      {@const currentAccess = app.workspace_enabled ? "all" : app.installed ? "channels" : ""}
       <article class="app-card" data-app={app.key}>
         <div class="app-card-header">
           <span class="app-icon"><Icon name={app.icon}/></span>
@@ -131,7 +143,7 @@
               {#if app.installed}<span>Installed</span>{/if}
               <span>Requires setup</span>
             {:else if app.key === "reminders"}<span><Icon name="check"/> Enabled by default</span>
-            {:else if app.workspace_enabled}<span><Icon name="check"/> Enabled across workspace</span>
+            {:else if app.workspace_enabled}<span><Icon name="check"/> Enabled in all channels and DMs</span>
             {:else if app.installed}<span>Installed</span>
             {/if}
             {#if app.requested}<span><Icon name="clock"/> Pending approval</span>
@@ -142,20 +154,15 @@
             {#if gifs && data.admin}
               <button type="button" class={app.available ? "secondary" : "primary"} disabled={busy}
                 aria-expanded={gifSetupOpen} onclick={toggleGifSetup}>
-                {gifSetupOpen ? "Hide GIF settings" : app.available ? "GIF settings" : "Set up"}
+                {gifSetupOpen ? "Hide API key settings" : app.available ? "Manage API key" : "Set up"}
               </button>
             {/if}
             {#if app.key !== "reminders" && app.installed && data.admin}
-              {#if app.key === "gifs" && (app.available || app.workspace_enabled)}
-                <button type="button" class="secondary" disabled={busy} onclick={() => change(app.workspace_enabled ? "workspace-disable" : "workspace-enable", { app: app.key })}>
-                  {app.workspace_enabled ? "Remove workspace access" : "Enable across workspace"}
-                </button>
-              {/if}
               <button type="button" class="secondary" disabled={busy} onclick={() => uninstall(app)}>Uninstall</button>
             {:else if !app.installed && app.available}
-              {#if canInstall}
+              {#if !gifs && data.can_install}
                 <button type="button" class="primary" disabled={busy} onclick={() => change("install", { app: app.key })}>Install</button>
-              {:else if data.can_request && !app.requested}
+              {:else if !data.admin && data.can_request && !app.requested}
                 <button type="button" class="secondary" disabled={busy} onclick={() => change("request", { app: app.key })}>Request app</button>
               {/if}
             {/if}
@@ -174,6 +181,20 @@
             <button type="submit" class="primary" disabled={busy}>Save key</button>
           </form>
         {/if}
+        {#if gifs && app.available && data.admin}
+          <form class="form-stack app-usage gif-access" onsubmit={(event) => saveGifAccess(event, app)}>
+            <label>GIF access
+              <select value={gifAccess ?? currentAccess} onchange={(event) => { gifAccess = event.currentTarget.value; }}
+                aria-describedby="gif-access-help" required disabled={busy}>
+                <option value="" disabled>Choose who can use GIFs</option>
+                <option value="all">All channels and DMs</option>
+                <option value="channels">Selected channels</option>
+              </select>
+            </label>
+            <p id="gif-access-help">Choose all channels and DMs to cover new conversations automatically. For selected channels, manage access from each channel’s Apps page.</p>
+            <button type="submit" class="primary" disabled={busy || !gifAccess || gifAccess === currentAccess}>Save access</button>
+          </form>
+        {/if}
         {#if gifs && app.enabled && app.available}
           <p class="app-usage">Enter <code>/gif</code> followed by what you want to find, or choose GIFs in the composer.</p>
         {/if}
@@ -189,7 +210,8 @@
   .app-name { font-size: 16px; }
   .app-channel-switch { margin-block: 16px; }
   .app-policy { max-width: 420px; }
-  .app-policy button, .gif-setup button { justify-self: start; }
+  .app-policy button, .gif-setup button, .gif-access button { justify-self: start; }
+  .gif-access p { color: var(--muted); font-size: 13px; }
   .gif-setup :is(h3, h4) { margin: 0; }
   .gif-setup a { color: var(--brand); text-decoration: underline; }
   .request-list { list-style: none; margin: 0; padding: 0; }
