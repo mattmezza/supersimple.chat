@@ -1154,6 +1154,10 @@ async function loadWorkspace(id) {
 }
 async function switchWorkspace(id, target = 0, push = true, initial = {}) {
   const navigation = ++workspaceNavigation;
+  if (id !== state.workspace) {
+    panels.cancelDialogRequest();
+    if (dialog.open && modalOptions.workspace === state.workspace) dialog.close();
+  }
   const done = pageProgress("Opening workspace…");
   let dataset;
   try {
@@ -2194,6 +2198,7 @@ const panels = createPanels({
   refresh: refreshState,
   loadDetails,
   workspacePath,
+  workspaceVersion: () => workspaceNavigation,
   path,
   loadTimeline,
   nonce,

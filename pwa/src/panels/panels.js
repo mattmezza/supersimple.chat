@@ -24,7 +24,7 @@ export function createPanels(ui) {
   const {
     $, api, confirmAction, discardJob, getChannel, getState, jumpToActivity, loadDetails, loadTimeline, nonce,
     openDialog, pageProgress, path, queued, refresh, selectChannel, setAccount, setViewUrl,
-    showPanel, switchWorkspace, toast, viewVersion, workspacePath,
+    showPanel, switchWorkspace, toast, viewVersion, workspacePath, workspaceVersion,
   } = ui;
   const panel = $("#panel-page"), dialog = $("#dialog"), drawer = $("#drawer-body"), resources = $("#channel-resources");
   let pendingPage, pendingDialog, panelContent, dialogContent, drawerContent, resourceContent;
@@ -99,14 +99,14 @@ export function createPanels(ui) {
     if (!controller.signal.aborted && viewVersion() === version + 1) after?.();
   }
 
-  function localDialog(component, props) {
+  function localDialog(component, props, options) {
     const target = slot();
     const close = render(component, target, props);
-    openDialog(target);
+    openDialog(target, options);
     dialogContent = close;
   }
 
-  async function remoteDialog(request, component, props) {
+  async function remoteDialog(request, component, props, options) {
     pendingDialog?.abort();
     const controller = new AbortController();
     pendingDialog = controller;
@@ -115,7 +115,7 @@ export function createPanels(ui) {
     try {
       const data = await request(controller.signal);
       if (!controller.signal.aborted && version === viewVersion())
-        localDialog(component, { ...props, ...(typeof props === "function" ? props(data) : {}), data });
+        localDialog(component, { ...props, ...(typeof props === "function" ? props(data) : {}), data }, options);
     } catch (reason) {
       if (!controller.signal.aborted && version === viewVersion()) error(reason);
     } finally {
@@ -124,9 +124,9 @@ export function createPanels(ui) {
     }
   }
 
-  const dialogView = (view, args, submit, action) =>
+  const dialogView = (view, args, submit, { action, ...options } = {}) =>
     remoteDialog(signal => read(workspacePath() + "/dialogs/" + view, args, signal),
-      WorkspaceDialog, { view, args, submit, action });
+      WorkspaceDialog, { view, args, submit, action }, options);
   const secret = (title, message, label, value, link) => localDialog(Secret, { title, message, label, value, link });
 
   async function openDM(users) {
@@ -508,21 +508,20 @@ export function createPanels(ui) {
   }
 
   function channelForm(edit) {
+    const workspace = getState().workspace, version = workspaceVersion();
     const id = edit ? getChannel().id : 0, base = workspacePath(), channel = path();
     return dialogView(edit ? "edit-channel" : "new-channel", { channel: id }, async fields => {
       const payload = { name: fields.get("name"), topic: fields.get("topic"), private: fields.has("private") };
+      if (edit) payload.posting = fields.get("posting");
+      const result = edit ? await api(channel + "/details/update", payload) : await write(base, "channel", payload);
+      if (version !== workspaceVersion()) return;
+      await refresh();
+      if (version !== workspaceVersion()) return;
       if (edit) {
-        payload.posting = fields.get("posting");
-        await api(channel + "/details/update", payload);
-        await refresh();
         await loadDetails();
         toast("Channel updated.");
-      } else {
-        const result = await write(base, "channel", payload);
-        await refresh();
-        await selectChannel(result.id);
-      }
-    });
+      } else await selectChannel(result.id);
+    }, { workspace });
   }
 
   function sectionForm(id, section = "") {
@@ -540,7 +539,7 @@ export function createPanels(ui) {
     return dialogView("section-form", { target: id, section }, async fields => {
       await write(base, "section", { id, section, name: fields.get("name") || "", sort: fields.get("sort"), unread_first: fields.has("unread_first") });
       await refresh();
-    }, action);
+    }, { action });
   }
 
   function sectionMenu(target) {

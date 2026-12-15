@@ -2627,13 +2627,8 @@ with sqlite3.connect(sys.argv[1]) as db:
     const newScope=await json(owner,secondPath+'/state');
     assert.equal(newScope.message_edit_minutes,120);
     const secondGeneral=newScope.channels.find(row=>row.name==='general').id;
-    const secondAnnouncements=(await json(owner,secondPath+'/settings/channel',{name:'browser-announcements'})).id;
-    assert.ok(secondAnnouncements>0);
-    await assert.rejects(()=>json(owner,secondPath+'/settings/channel',{name:'browser-announcements'}),/exists in this workspace/);
     await assert.rejects(()=>json(owner,secondPath+`/files?data=1&channel=${channel}`),/404/);
     await assert.rejects(()=>json(owner,secondPath+`/insights/threads?data=1&channel=${channel}`),/404/);
-    assert.deepEqual(await json(owner,secondPath+`/files?data=1&channel=${secondAnnouncements}`),[]);
-    assert.deepEqual((await json(owner,secondPath+`/insights/threads?data=1&channel=${secondAnnouncements}`)).messages,[]);
     const notes=(await json(owner,secondPath+'/direct-messages/send',{
         users:[newScope.me.id],body:'Private note to myself',nonce:'self-message-fixture',
     })).id;
@@ -2684,6 +2679,25 @@ with sqlite3.connect(sys.argv[1]) as db:
     const secondHome=`/app/${newScope.workspaces.find(row=>row.id===secondWorkspace).url_key}`;
     await owner.waitForURL(url=>url.pathname.startsWith(secondHome+'/'));
     await dot.waitFor({state:'hidden',...timeout});
+
+    await rail.click();
+    await owner.locator(`#workspace-menu [data-switch="${ws}"]`).click();
+    await owner.waitForURL(url=>url.pathname.startsWith(workspaceHome+'/'));
+    const channelForm=owner.getByRole('dialog',{name:'Create a channel'});
+    await openRole(owner,'Create channel').click();
+    await channelForm.getByLabel('Channel name').fill('browser-announcements');
+    await owner.goBack();
+    await owner.waitForURL(url=>url.pathname.startsWith(secondHome+'/'));
+    await channelForm.waitFor({state:'hidden',...timeout});
+
+    await openRole(owner,'Create channel').click();
+    await channelForm.getByLabel('Channel name').fill('browser-announcements');
+    await openRole(channelForm,'Create channel').click();
+    await owner.waitForURL(url=>url.pathname.startsWith(secondHome+'/channel/') && url.pathname.endsWith('-browser-announcements'));
+    const secondAnnouncements=(await json(owner,secondPath+'/state')).channels.find(row=>row.name==='browser-announcements').id;
+    await assert.rejects(()=>json(owner,secondPath+'/settings/channel',{name:'browser-announcements'}),/exists in this workspace/);
+    assert.deepEqual(await json(owner,secondPath+`/files?data=1&channel=${secondAnnouncements}`),[]);
+    assert.deepEqual((await json(owner,secondPath+`/insights/threads?data=1&channel=${secondAnnouncements}`)).messages,[]);
 
     await openRole(owner,'DMs').click();
     await suggestions.getByRole('option',{name:/Message yourself/}).click();
